@@ -5,6 +5,10 @@ cd "$(dirname "$0")/.."
 export XDG_DATA_HOME="$PWD/.godot-user"
 export XDG_CACHE_HOME="$XDG_DATA_HOME/cache"
 export XDG_CONFIG_HOME="$XDG_DATA_HOME/config"
+# Select Mesa explicitly so Xvfb does not probe hardware EGL drivers.
+if [[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ]]; then
+    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+fi
 
 check() {
     local name=$1
