@@ -1,0 +1,275 @@
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use serde::{Deserialize, Serialize};
+
+pub const POUCH_CAPACITY: f32 = 5.0;
+pub const PICKUP_RANGE: f32 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum ItemId {
+    Ration,
+    Water,
+    Firewood,
+}
+
+impl ItemId {
+    pub const ALL: [ItemId; 3] = [ItemId::Ration, ItemId::Water, ItemId::Firewood];
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|id| item(*id).name == s)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ItemDef {
+    pub id: ItemId,
+    pub name: String,
+    pub weight: f32,
+    pub food: f32,
+    pub drink: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PackId {
+    Nomad,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum DodgePenalty {
+    Free,
+    Slowed,
+    NoIFrames,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PackDef {
+    pub id: PackId,
+    pub name: String,
+    pub capacity: f32,
+    pub dodge: DodgePenalty,
+    pub move_speed: f32,
+}
+
+// Validated by `tests::every_id_has_one_def`; a bad file fails the build's tests, not the player.
+static ITEMS: LazyLock<Vec<ItemDef>> =
+    LazyLock::new(|| ron::from_str(include_str!("../data/items.ron")).expect("data/items.ron"));
+static PACKS: LazyLock<Vec<PackDef>> =
+    LazyLock::new(|| ron::from_str(include_str!("../data/packs.ron")).expect("data/packs.ron"));
+
+pub fn item(id: ItemId) -> &'static ItemDef {
+    ITEMS.iter().find(|d| d.id == id).expect("item def")
+}
+
+pub fn pack(id: PackId) -> &'static PackDef {
+    PACKS.iter().find(|d| d.id == id).expect("pack def")
+}
+
+pub fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Container {
+    pub items: BTreeMap<ItemId, u32>,
+}
+
+impl Container {
+    pub fn weight(&self) -> f32 {
+        self.items.iter().map(|(id, n)| item(*id).weight * *n as f32).sum()
+    }
+
+    pub fn count(&self, id: ItemId) -> u32 {
+        self.items.get(&id).copied().unwrap_or(0)
+    }
+
+    fn add(&mut self, id: ItemId, n: u32) {
+        *self.items.entry(id).or_default() += n;
+    }
+
+    fn take(&mut self, id: ItemId, n: u32) {
+        let left = self.count(id) - n;
+        if left == 0 {
+            self.items.remove(&id);
+        } else {
+            self.items.insert(id, left);
+        }
+    }
+
+    fn summary(&self) -> String {
+        let parts: Vec<String> =
+            self.items.iter().map(|(id, n)| format!("{n} {}", item(*id).name)).collect();
+        if parts.is_empty() { "empty".into() } else { parts.join(", ") }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum PackPlace {
+    Worn,
+    Dropped([f32; 3]),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Backpack {
+    pub id: PackId,
+    pub contents: Container,
+    pub place: PackPlace,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Inventory {
+    pub pouch: Container,
+    pub pack: Option<Backpack>,
+}
+
+impl Inventory {
+    pub fn starting() -> Self {
+        let mut pouch = Container::default();
+        pouch.add(ItemId::Water, 1);
+        pouch.add(ItemId::Ration, 2);
+        let mut contents = Container::default();
+        contents.add(ItemId::Water, 2);
+        contents.add(ItemId::Ration, 2);
+        contents.add(ItemId::Firewood, 4);
+        Self { pouch, pack: Some(Backpack { id: PackId::Nomad, contents, place: PackPlace::Worn }) }
+    }
+
+    pub fn worn(&self) -> Option<&Backpack> {
+        self.pack.as_ref().filter(|p| p.place == PackPlace::Worn)
+    }
+
+    fn worn_mut(&mut self) -> Option<&mut Backpack> {
+        self.pack.as_mut().filter(|p| p.place == PackPlace::Worn)
+    }
+
+    pub fn dropped_at(&self) -> Option<[f32; 3]> {
+        match self.pack.as_ref()?.place {
+            PackPlace::Dropped(at) => Some(at),
+            PackPlace::Worn => None,
+        }
+    }
+
+    /// What the player can reach: the pouch and a worn pack, never a dropped one.
+    pub fn count(&self, id: ItemId) -> u32 {
+        self.pouch.count(id) + self.worn().map_or(0, |p| p.contents.count(id))
+    }
+
+    pub fn add(&mut self, id: ItemId, n: u32) -> bool {
+        let w = item(id).weight * n as f32;
+        if self.pouch.weight() + w <= POUCH_CAPACITY {
+            self.pouch.add(id, n);
+            return true;
+        }
+        match self.worn_mut() {
+            Some(p) if p.contents.weight() + w <= pack(p.id).capacity => {
+                p.contents.add(id, n);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn take(&mut self, id: ItemId, n: u32) -> bool {
+        if self.count(id) < n {
+            return false;
+        }
+        let from_pouch = self.pouch.count(id).min(n);
+        self.pouch.take(id, from_pouch);
+        if let Some(p) = self.worn_mut() {
+            p.contents.take(id, n - from_pouch);
+        }
+        true
+    }
+
+    pub fn drop_pack(&mut self, at: [f32; 3]) -> bool {
+        match self.worn_mut() {
+            Some(p) => {
+                p.place = PackPlace::Dropped(at);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn pick_up_pack(&mut self, from: [f32; 3]) -> bool {
+        match self.pack.as_mut() {
+            Some(p) if matches!(p.place, PackPlace::Dropped(at) if distance(at, from) <= PICKUP_RANGE) => {
+                p.place = PackPlace::Worn;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn load_fraction(&self) -> f32 {
+        self.worn().map_or(0.0, |p| p.contents.weight() / pack(p.id).capacity)
+    }
+
+    pub fn rob_pouch(&mut self) {
+        self.pouch = Container::default();
+    }
+
+    pub fn summary(&self) -> String {
+        let mut s = format!("Pouch {:.1}/{POUCH_CAPACITY} kg: {}", self.pouch.weight(), self.pouch.summary());
+        if let Some(p) = &self.pack {
+            let def = pack(p.id);
+            let place = if p.place == PackPlace::Worn { "worn" } else { "DROPPED" };
+            s += &format!(
+                "\n{} ({place}) {:.1}/{} kg: {}",
+                def.name,
+                p.contents.weight(),
+                def.capacity,
+                p.contents.summary()
+            );
+        }
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_id_has_one_def() {
+        for id in ItemId::ALL {
+            assert_eq!(ITEMS.iter().filter(|d| d.id == id).count(), 1, "{id:?}");
+            assert_eq!(ItemId::parse(&item(id).name), Some(id));
+        }
+        assert_eq!(ITEMS.len(), ItemId::ALL.len());
+        assert!(pack(PackId::Nomad).capacity > POUCH_CAPACITY);
+    }
+
+    #[test]
+    fn overflow_goes_to_the_pack_and_takes_span_both() {
+        let mut inv = Inventory::starting();
+        assert_eq!(inv.count(ItemId::Firewood), 4);
+        for _ in 0..3 {
+            assert!(inv.add(ItemId::Firewood, 1));
+        }
+        assert_eq!(inv.pouch.count(ItemId::Firewood), 3);
+        assert!(inv.add(ItemId::Firewood, 1));
+        assert_eq!(inv.pouch.count(ItemId::Firewood), 3, "pouch full at 5 kg");
+        assert!(inv.take(ItemId::Firewood, 5));
+        assert_eq!(inv.count(ItemId::Firewood), 3);
+    }
+
+    #[test]
+    fn dropped_pack_is_out_of_reach() {
+        let mut inv = Inventory::starting();
+        assert!(inv.drop_pack([0.0, 0.0, 0.0]));
+        assert_eq!(inv.count(ItemId::Firewood), 0);
+        assert!(!inv.take(ItemId::Firewood, 1));
+        assert!(!inv.pick_up_pack([5.0, 0.0, 0.0]));
+        assert!(inv.pick_up_pack([1.0, 0.0, 1.0]));
+        assert_eq!(inv.count(ItemId::Firewood), 4);
+    }
+
+    #[test]
+    fn full_pouch_without_pack_refuses() {
+        let mut inv = Inventory::starting();
+        inv.drop_pack([0.0; 3]);
+        assert!(inv.add(ItemId::Water, 3));
+        assert!(!inv.add(ItemId::Water, 1), "pouch is at its 5 kg");
+    }
+}

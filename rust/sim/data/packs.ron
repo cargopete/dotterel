@@ -1,0 +1,3 @@
+[
+    (id: Nomad, name: "Nomad pack", capacity: 50.0, dodge: NoIFrames, move_speed: 0.95),
+]

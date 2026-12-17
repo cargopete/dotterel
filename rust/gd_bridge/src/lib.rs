@@ -1,0 +1,281 @@
+use godot::prelude::*;
+use sim::inventory::ItemId;
+use sim::rest::RestPlan;
+use sim::{ActorId, ActorKind, HitOutcome, Sim};
+
+struct Dotterel;
+
+#[gdextension]
+unsafe impl ExtensionLibrary for Dotterel {}
+
+const TICK_S: f64 = 0.1;
+
+/// The single authoritative sim. Scenes read and poke it; they never hold game state themselves.
+#[derive(GodotClass)]
+#[class(base=Node)]
+pub struct SimWorld {
+    sim: Sim,
+    accumulator: f64,
+    base: Base<Node>,
+}
+
+#[godot_api]
+impl INode for SimWorld {
+    fn init(base: Base<Node>) -> Self {
+        Self { sim: Sim::default(), accumulator: 0.0, base }
+    }
+
+    fn process(&mut self, delta: f64) {
+        self.accumulator += delta;
+        while self.accumulator >= TICK_S {
+            self.sim.tick(TICK_S);
+            self.accumulator -= TICK_S;
+        }
+    }
+}
+
+fn id(raw: i64) -> ActorId {
+    ActorId::try_from(raw).unwrap_or(0)
+}
+
+fn v3(p: [f32; 3]) -> Vector3 {
+    Vector3::new(p[0], p[1], p[2])
+}
+
+fn outcome_str(o: Option<HitOutcome>) -> GString {
+    match o {
+        None => GString::new(),
+        Some(o) if o.dead => GString::from(&format!("{}+dead", o.reaction.as_str())),
+        Some(o) => o.reaction.as_str().into(),
+    }
+}
+
+fn item_id(name: &GString) -> Option<ItemId> {
+    let parsed = ItemId::parse(&name.to_string());
+    if parsed.is_none() {
+        godot_error!("unknown item {name}");
+    }
+    parsed
+}
+
+#[godot_api]
+impl SimWorld {
+    #[func]
+    fn spawn(&mut self, kind: GString) -> i64 {
+        match ActorKind::parse(&kind.to_string()) {
+            Some(k) => self.sim.spawn(k).into(),
+            None => {
+                godot_error!("unknown actor kind {kind}");
+                0
+            }
+        }
+    }
+
+    #[func]
+    fn spend_stamina(&mut self, actor: i64, amount: f32) -> bool {
+        self.sim.spend_stamina(id(actor), amount)
+    }
+
+    /// Returns "flinch", "stagger", "knockdown", the same with "+dead", or "" if nothing happened.
+    #[func]
+    fn apply_hit(&mut self, actor: i64, damage: f32, impact: f32) -> GString {
+        outcome_str(self.sim.apply_hit(id(actor), damage, impact))
+    }
+
+    /// As `apply_hit`, but wears the player's blade.
+    #[func]
+    fn player_strike(&mut self, target: i64, damage: f32, impact: f32) -> GString {
+        outcome_str(self.sim.player_strike(id(target), damage, impact))
+    }
+
+    #[func]
+    fn is_alive(&self, actor: i64) -> bool {
+        self.sim.actor(id(actor)).is_some_and(|a| a.vitals.alive())
+    }
+
+    #[func]
+    fn actors_of_kind(&self, kind: GString) -> PackedInt64Array {
+        let kind = ActorKind::parse(&kind.to_string());
+        self.sim
+            .actors
+            .iter()
+            .filter(|(_, a)| Some(a.kind) == kind)
+            .map(|(i, _)| i64::from(*i))
+            .collect()
+    }
+
+    #[func]
+    fn consume(&mut self, item: GString) -> bool {
+        item_id(&item).is_some_and(|i| self.sim.consume(i))
+    }
+
+    #[func]
+    fn pick_up(&mut self, pickup: i64, item: GString) -> bool {
+        let Ok(pickup) = u32::try_from(pickup) else { return false };
+        item_id(&item).is_some_and(|i| self.sim.pick_up(pickup, i))
+    }
+
+    #[func]
+    fn is_taken(&self, pickup: i64) -> bool {
+        u32::try_from(pickup).is_ok_and(|p| self.sim.taken.contains(&p))
+    }
+
+    #[func]
+    fn build_fire(&mut self) -> bool {
+        self.sim.build_fire()
+    }
+
+    #[func]
+    fn fires(&self) -> PackedVector3Array {
+        self.sim.fires.iter().map(|f| v3(f.position)).collect()
+    }
+
+    #[func]
+    fn drop_pack(&mut self) -> bool {
+        let at = self.sim.player_position();
+        self.sim.inventory.drop_pack(at)
+    }
+
+    #[func]
+    fn pick_up_pack(&mut self) -> bool {
+        let at = self.sim.player_position();
+        self.sim.inventory.pick_up_pack(at)
+    }
+
+    /// Empty unless the pack is lying somewhere.
+    #[func]
+    fn dropped_pack(&self) -> PackedVector3Array {
+        self.sim.inventory.dropped_at().map(v3).into_iter().collect()
+    }
+
+    #[func]
+    fn inventory_text(&self) -> GString {
+        GString::from(&self.sim.inventory.summary())
+    }
+
+    #[func]
+    fn weapon_durability(&self) -> f32 {
+        self.sim.weapon_durability
+    }
+
+    /// [move_speed, dodge_speed, dodge_iframes as 0 or 1]
+    #[func]
+    fn modifiers(&self) -> PackedFloat32Array {
+        let m = self.sim.modifiers();
+        [m.move_speed, m.dodge_speed, if m.dodge_iframes { 1.0 } else { 0.0 }].into_iter().collect()
+    }
+
+    #[func]
+    fn statuses(&self) -> PackedStringArray {
+        self.sim.modifiers().statuses.into_iter().map(GString::from).collect()
+    }
+
+    /// [ambient, felt] in Celsius.
+    #[func]
+    fn temperature(&self) -> PackedFloat32Array {
+        [self.sim.ambient_c(), self.sim.felt_c()].into_iter().collect()
+    }
+
+    #[func]
+    fn ambush_chance(&self, sleep: i64, guard: i64, repair: i64, danger: f64) -> f64 {
+        plan(sleep, guard, repair).ambush_chance(danger, self.sim.near_fire())
+    }
+
+    /// [hours rested, ambushed as 0 or 1]
+    #[func]
+    fn rest(&mut self, sleep: i64, guard: i64, repair: i64, danger: f64) -> PackedInt32Array {
+        let o = self.sim.rest(plan(sleep, guard, repair), danger);
+        [o.hours as i32, i32::from(o.ambushed)].into_iter().collect()
+    }
+
+    #[func]
+    fn defeat(&mut self) {
+        self.sim.defeat();
+    }
+
+    #[func]
+    fn revive(&mut self, actor: i64) {
+        self.sim.revive(id(actor));
+    }
+
+    /// [health, health_burnt, health_max, stamina, stamina_burnt, stamina_max, stability]
+    #[func]
+    fn vitals(&self, actor: i64) -> PackedFloat32Array {
+        let Some(a) = self.sim.actor(id(actor)) else { return PackedFloat32Array::new() };
+        let (h, s) = (a.vitals.health, a.vitals.stamina);
+        [h.current, h.burnt, h.max, s.current, s.burnt, s.max, a.stability.value]
+            .into_iter()
+            .collect()
+    }
+
+    /// [food, drink, rest]
+    #[func]
+    fn needs(&self) -> PackedFloat32Array {
+        let n = self.sim.needs;
+        [n.food, n.drink, n.rest].into_iter().collect()
+    }
+
+    /// 0.0 to 24.0.
+    #[func]
+    fn hour_of_day(&self) -> f32 {
+        (self.sim.clock.seconds % sim::clock::DAY) as f32 / sim::clock::HOUR as f32
+    }
+
+    #[func]
+    fn clock_text(&self) -> GString {
+        let c = self.sim.clock;
+        GString::from(&format!("Day {}  {:02}:{:02}", c.day(), c.hour(), c.minute()))
+    }
+
+    #[func]
+    fn set_position(&mut self, actor: i64, p: Vector3) {
+        if let Some(a) = self.sim.actor_mut(id(actor)) {
+            a.position = [p.x, p.y, p.z];
+        }
+    }
+
+    #[func]
+    fn position(&self, actor: i64) -> Vector3 {
+        self.sim.actor(id(actor)).map_or(Vector3::ZERO, |a| v3(a.position))
+    }
+
+    #[func]
+    fn save_string(&self) -> GString {
+        let s = sim::save::to_string(&self.sim).unwrap_or_else(|e| {
+            godot_error!("{e}");
+            String::new()
+        });
+        GString::from(&s)
+    }
+
+    /// `path` must be absolute; globalise `user://` paths in GDScript first.
+    #[func]
+    fn save_to(&self, path: GString) -> bool {
+        let result = sim::save::to_string(&self.sim)
+            .map_err(|e| e.to_string())
+            .and_then(|s| std::fs::write(path.to_string(), s).map_err(|e| e.to_string()));
+        result.map_err(|e| godot_error!("save failed: {e}")).is_ok()
+    }
+
+    #[func]
+    fn load_from(&mut self, path: GString) -> bool {
+        let result = std::fs::read_to_string(path.to_string())
+            .map_err(|e| e.to_string())
+            .and_then(|s| sim::save::from_str(&s).map_err(|e| e.to_string()));
+        match result {
+            Ok(sim) => {
+                self.sim = sim;
+                true
+            }
+            Err(e) => {
+                godot_error!("load failed: {e}");
+                false
+            }
+        }
+    }
+}
+
+fn plan(sleep: i64, guard: i64, repair: i64) -> RestPlan {
+    let h = |x: i64| u32::try_from(x).unwrap_or(0);
+    RestPlan { sleep: h(sleep), guard: h(guard), repair: h(repair) }
+}

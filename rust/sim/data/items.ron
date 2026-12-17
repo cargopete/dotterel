@@ -1,0 +1,5 @@
+[
+    (id: Ration, name: "ration", weight: 0.5, food: 350.0, drink: 0.0),
+    (id: Water, name: "water", weight: 1.0, food: 0.0, drink: 400.0),
+    (id: Firewood, name: "firewood", weight: 1.0, food: 0.0, drink: 0.0),
+]

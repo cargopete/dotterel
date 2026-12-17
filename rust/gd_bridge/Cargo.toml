@@ -1,0 +1,11 @@
+[package]
+name = "gd_bridge"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+godot = { version = "0.5.6", features = ["api-4-7"] }
+sim = { version = "0.1.0", path = "../sim" }
+
+[lib]
+crate-type = ["cdylib"]

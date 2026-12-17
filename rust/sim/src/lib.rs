@@ -1,0 +1,15 @@
+//! Game rules with no engine dependency. Godot only ever sees this through `gd_bridge`.
+
+pub mod clock;
+pub mod combat;
+pub mod inventory;
+pub mod modifiers;
+pub mod needs;
+pub mod rest;
+pub mod rng;
+pub mod save;
+pub mod temperature;
+pub mod vitals;
+mod world;
+
+pub use world::{Actor, ActorId, ActorKind, FIRE_RANGE, Fire, HitOutcome, Sim, WEAPON_MAX};

@@ -1,0 +1,148 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::clock::WorldClock;
+use crate::inventory::Inventory;
+use crate::needs::Needs;
+use crate::rng::Rng;
+use crate::world::{Actor, ActorId, Fire, WEAPON_MAX};
+use crate::Sim;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("encode: {0}")]
+    Encode(#[from] ron::Error),
+    #[error("decode: {0}")]
+    Decode(#[from] ron::error::SpannedError),
+}
+
+/// Old variants stay forever and migrate forward on load; never edit a shipped one.
+#[derive(Serialize, Deserialize)]
+enum SaveFile {
+    V1(SaveV1),
+    V2(SaveV2),
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveV1 {
+    clock: WorldClock,
+    needs: Needs,
+    actors: BTreeMap<ActorId, Actor>,
+    next_id: ActorId,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveV2 {
+    clock: WorldClock,
+    needs: Needs,
+    actors: BTreeMap<ActorId, Actor>,
+    next_id: ActorId,
+    inventory: Inventory,
+    fires: Vec<Fire>,
+    taken: BTreeSet<u32>,
+    weapon_durability: f32,
+    rng: Rng,
+}
+
+impl From<SaveV1> for SaveV2 {
+    fn from(v: SaveV1) -> Self {
+        Self {
+            clock: v.clock,
+            needs: v.needs,
+            actors: v.actors,
+            next_id: v.next_id,
+            inventory: Inventory::starting(),
+            fires: Vec::new(),
+            taken: BTreeSet::new(),
+            weapon_durability: WEAPON_MAX,
+            rng: Rng::default(),
+        }
+    }
+}
+
+pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
+    let file = SaveFile::V2(SaveV2 {
+        clock: sim.clock,
+        needs: sim.needs,
+        actors: sim.actors.clone(),
+        next_id: sim.next_id,
+        inventory: sim.inventory.clone(),
+        fires: sim.fires.clone(),
+        taken: sim.taken.clone(),
+        weapon_durability: sim.weapon_durability,
+        rng: sim.rng,
+    });
+    Ok(ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())?)
+}
+
+pub fn from_str(s: &str) -> Result<Sim, SaveError> {
+    let v = match ron::from_str(s)? {
+        SaveFile::V1(v1) => SaveV2::from(v1),
+        SaveFile::V2(v2) => v2,
+    };
+    Ok(Sim {
+        clock: v.clock,
+        needs: v.needs,
+        actors: v.actors,
+        next_id: v.next_id,
+        inventory: v.inventory,
+        fires: v.fires,
+        taken: v.taken,
+        weapon_durability: v.weapon_durability,
+        rng: v.rng,
+        ..Sim::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ActorKind;
+    use crate::inventory::ItemId;
+
+    #[test]
+    fn round_trips() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        let d = sim.spawn(ActorKind::Dummy);
+        sim.spend_stamina(p, 40.0);
+        sim.player_strike(d, 20.0, 30.0);
+        sim.actor_mut(p).unwrap().position = [1.5, 2.0, -3.25];
+        sim.build_fire();
+        sim.pick_up(3, ItemId::Firewood);
+        sim.inventory.drop_pack([1.0, 2.0, 3.0]);
+        sim.rng.next_u64();
+        for _ in 0..50 {
+            sim.tick(0.1);
+        }
+        let first = to_string(&sim).unwrap();
+        let loaded = from_str(&first).unwrap();
+        assert_eq!(to_string(&loaded).unwrap(), first);
+        assert_eq!(loaded.next_id, sim.next_id);
+    }
+
+    #[test]
+    fn v1_saves_migrate() {
+        let mut old = Sim::default();
+        let p = old.spawn(ActorKind::Player);
+        old.actor_mut(p).unwrap().position = [4.0, 0.0, 4.0];
+        let v1 = SaveFile::V1(SaveV1 {
+            clock: old.clock,
+            needs: old.needs,
+            actors: old.actors.clone(),
+            next_id: old.next_id,
+        });
+        let text = ron::to_string(&v1).unwrap();
+        assert!(text.starts_with("V1("));
+        let sim = from_str(&text).unwrap();
+        assert_eq!(sim.player_position(), [4.0, 0.0, 4.0]);
+        assert_eq!(sim.inventory, Inventory::starting());
+        assert!(to_string(&sim).unwrap().starts_with("V2("));
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(from_str("V9(())").is_err());
+    }
+}
