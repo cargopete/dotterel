@@ -2,6 +2,9 @@
 # cargo tests, the gdext build, then the headless Godot smoke test.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Keep Godot's user:// data (saves written by the smoke test) inside the checkout, so the
+# smoke test also works where the home directory is read-only, such as a sandboxed worker.
+export XDG_DATA_HOME="$PWD/.godot-user"
 cargo test -q -p sim
 cargo build -q -p gd_bridge
 cd godot
