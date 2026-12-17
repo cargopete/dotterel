@@ -16,7 +16,11 @@ pub struct Pool {
 
 impl Pool {
     pub fn full(max: f32) -> Self {
-        Self { current: max, burnt: 0.0, max }
+        Self {
+            current: max,
+            burnt: 0.0,
+            max,
+        }
     }
 
     pub fn cap(&self) -> f32 {

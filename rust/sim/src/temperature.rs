@@ -24,7 +24,11 @@ pub fn ambient(clock: &WorldClock, altitude: f32) -> f32 {
 }
 
 pub fn felt(ambient: f32, near_fire: bool) -> f32 {
-    if near_fire { ambient + FIRE_WARMTH_C } else { ambient }
+    if near_fire {
+        ambient + FIRE_WARMTH_C
+    } else {
+        ambient
+    }
 }
 
 pub fn thermal(felt: f32) -> Thermal {
@@ -41,7 +45,9 @@ mod tests {
     use super::*;
 
     fn at(hour: u64) -> WorldClock {
-        WorldClock { seconds: hour * HOUR }
+        WorldClock {
+            seconds: hour * HOUR,
+        }
     }
 
     #[test]
@@ -49,6 +55,9 @@ mod tests {
         assert!((ambient(&at(15), 0.0) - 19.0).abs() < 0.01);
         assert!((ambient(&at(3), 0.0) - 1.0).abs() < 0.01);
         assert_eq!(thermal(ambient(&at(3), 10.0)), Thermal::Freezing);
-        assert_eq!(thermal(felt(ambient(&at(3), 10.0), true)), Thermal::Comfortable);
+        assert_eq!(
+            thermal(felt(ambient(&at(3), 10.0), true)),
+            Thermal::Comfortable
+        );
     }
 }

@@ -103,7 +103,10 @@ mod tests {
 
     #[test]
     fn thirsty_and_freezing_stack() {
-        let needs = Needs { drink: 0.0, ..Needs::default() };
+        let needs = Needs {
+            drink: 0.0,
+            ..Needs::default()
+        };
         let m = player(&needs, Thermal::Freezing, &Inventory::starting());
         assert_eq!(m.stamina_burn, 6.0);
         assert_eq!(m.statuses, ["Thirsty", "Freezing"]);

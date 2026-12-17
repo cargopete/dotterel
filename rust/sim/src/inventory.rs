@@ -66,7 +66,11 @@ pub fn pack(id: PackId) -> &'static PackDef {
 }
 
 pub fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y) * (x - y))
+        .sum::<f32>()
+        .sqrt()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -76,7 +80,10 @@ pub struct Container {
 
 impl Container {
     pub fn weight(&self) -> f32 {
-        self.items.iter().map(|(id, n)| item(*id).weight * *n as f32).sum()
+        self.items
+            .iter()
+            .map(|(id, n)| item(*id).weight * *n as f32)
+            .sum()
     }
 
     pub fn count(&self, id: ItemId) -> u32 {
@@ -97,9 +104,16 @@ impl Container {
     }
 
     fn summary(&self) -> String {
-        let parts: Vec<String> =
-            self.items.iter().map(|(id, n)| format!("{n} {}", item(*id).name)).collect();
-        if parts.is_empty() { "empty".into() } else { parts.join(", ") }
+        let parts: Vec<String> = self
+            .items
+            .iter()
+            .map(|(id, n)| format!("{n} {}", item(*id).name))
+            .collect();
+        if parts.is_empty() {
+            "empty".into()
+        } else {
+            parts.join(", ")
+        }
     }
 }
 
@@ -131,7 +145,14 @@ impl Inventory {
         contents.add(ItemId::Water, 2);
         contents.add(ItemId::Ration, 2);
         contents.add(ItemId::Firewood, 4);
-        Self { pouch, pack: Some(Backpack { id: PackId::Nomad, contents, place: PackPlace::Worn }) }
+        Self {
+            pouch,
+            pack: Some(Backpack {
+                id: PackId::Nomad,
+                contents,
+                place: PackPlace::Worn,
+            }),
+        }
     }
 
     pub fn worn(&self) -> Option<&Backpack> {
@@ -193,7 +214,8 @@ impl Inventory {
 
     pub fn pick_up_pack(&mut self, from: [f32; 3]) -> bool {
         match self.pack.as_mut() {
-            Some(p) if matches!(p.place, PackPlace::Dropped(at) if distance(at, from) <= PICKUP_RANGE) => {
+            Some(p) if matches!(p.place, PackPlace::Dropped(at) if distance(at, from) <= PICKUP_RANGE) =>
+            {
                 p.place = PackPlace::Worn;
                 true
             }
@@ -202,7 +224,8 @@ impl Inventory {
     }
 
     pub fn load_fraction(&self) -> f32 {
-        self.worn().map_or(0.0, |p| p.contents.weight() / pack(p.id).capacity)
+        self.worn()
+            .map_or(0.0, |p| p.contents.weight() / pack(p.id).capacity)
     }
 
     pub fn rob_pouch(&mut self) {
@@ -210,10 +233,18 @@ impl Inventory {
     }
 
     pub fn summary(&self) -> String {
-        let mut s = format!("Pouch {:.1}/{POUCH_CAPACITY} kg: {}", self.pouch.weight(), self.pouch.summary());
+        let mut s = format!(
+            "Pouch {:.1}/{POUCH_CAPACITY} kg: {}",
+            self.pouch.weight(),
+            self.pouch.summary()
+        );
         if let Some(p) = &self.pack {
             let def = pack(p.id);
-            let place = if p.place == PackPlace::Worn { "worn" } else { "DROPPED" };
+            let place = if p.place == PackPlace::Worn {
+                "worn"
+            } else {
+                "DROPPED"
+            };
             s += &format!(
                 "\n{} ({place}) {:.1}/{} kg: {}",
                 def.name,

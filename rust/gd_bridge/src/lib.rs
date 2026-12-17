@@ -22,7 +22,11 @@ pub struct SimWorld {
 #[godot_api]
 impl INode for SimWorld {
     fn init(base: Base<Node>) -> Self {
-        Self { sim: Sim::default(), accumulator: 0.0, base }
+        Self {
+            sim: Sim::default(),
+            accumulator: 0.0,
+            base,
+        }
     }
 
     fn process(&mut self, delta: f64) {
@@ -111,7 +115,9 @@ impl SimWorld {
 
     #[func]
     fn pick_up(&mut self, pickup: i64, item: GString) -> bool {
-        let Ok(pickup) = u32::try_from(pickup) else { return false };
+        let Ok(pickup) = u32::try_from(pickup) else {
+            return false;
+        };
         item_id(&item).is_some_and(|i| self.sim.pick_up(pickup, i))
     }
 
@@ -145,7 +151,12 @@ impl SimWorld {
     /// Empty unless the pack is lying somewhere.
     #[func]
     fn dropped_pack(&self) -> PackedVector3Array {
-        self.sim.inventory.dropped_at().map(v3).into_iter().collect()
+        self.sim
+            .inventory
+            .dropped_at()
+            .map(v3)
+            .into_iter()
+            .collect()
     }
 
     #[func]
@@ -162,18 +173,31 @@ impl SimWorld {
     #[func]
     fn modifiers(&self) -> PackedFloat32Array {
         let m = self.sim.modifiers();
-        [m.move_speed, m.dodge_speed, if m.dodge_iframes { 1.0 } else { 0.0 }].into_iter().collect()
+        [
+            m.move_speed,
+            m.dodge_speed,
+            if m.dodge_iframes { 1.0 } else { 0.0 },
+        ]
+        .into_iter()
+        .collect()
     }
 
     #[func]
     fn statuses(&self) -> PackedStringArray {
-        self.sim.modifiers().statuses.into_iter().map(GString::from).collect()
+        self.sim
+            .modifiers()
+            .statuses
+            .into_iter()
+            .map(GString::from)
+            .collect()
     }
 
     /// [ambient, felt] in Celsius.
     #[func]
     fn temperature(&self) -> PackedFloat32Array {
-        [self.sim.ambient_c(), self.sim.felt_c()].into_iter().collect()
+        [self.sim.ambient_c(), self.sim.felt_c()]
+            .into_iter()
+            .collect()
     }
 
     #[func]
@@ -185,7 +209,9 @@ impl SimWorld {
     #[func]
     fn rest(&mut self, sleep: i64, guard: i64, repair: i64, danger: f64) -> PackedInt32Array {
         let o = self.sim.rest(plan(sleep, guard, repair), danger);
-        [o.hours as i32, i32::from(o.ambushed)].into_iter().collect()
+        [o.hours as i32, i32::from(o.ambushed)]
+            .into_iter()
+            .collect()
     }
 
     #[func]
@@ -201,11 +227,21 @@ impl SimWorld {
     /// [health, health_burnt, health_max, stamina, stamina_burnt, stamina_max, stability]
     #[func]
     fn vitals(&self, actor: i64) -> PackedFloat32Array {
-        let Some(a) = self.sim.actor(id(actor)) else { return PackedFloat32Array::new() };
+        let Some(a) = self.sim.actor(id(actor)) else {
+            return PackedFloat32Array::new();
+        };
         let (h, s) = (a.vitals.health, a.vitals.stamina);
-        [h.current, h.burnt, h.max, s.current, s.burnt, s.max, a.stability.value]
-            .into_iter()
-            .collect()
+        [
+            h.current,
+            h.burnt,
+            h.max,
+            s.current,
+            s.burnt,
+            s.max,
+            a.stability.value,
+        ]
+        .into_iter()
+        .collect()
     }
 
     /// [food, drink, rest]
@@ -224,7 +260,12 @@ impl SimWorld {
     #[func]
     fn clock_text(&self) -> GString {
         let c = self.sim.clock;
-        GString::from(&format!("Day {}  {:02}:{:02}", c.day(), c.hour(), c.minute()))
+        GString::from(&format!(
+            "Day {}  {:02}:{:02}",
+            c.day(),
+            c.hour(),
+            c.minute()
+        ))
     }
 
     #[func]
@@ -236,7 +277,9 @@ impl SimWorld {
 
     #[func]
     fn position(&self, actor: i64) -> Vector3 {
-        self.sim.actor(id(actor)).map_or(Vector3::ZERO, |a| v3(a.position))
+        self.sim
+            .actor(id(actor))
+            .map_or(Vector3::ZERO, |a| v3(a.position))
     }
 
     #[func]
@@ -277,5 +320,9 @@ impl SimWorld {
 
 fn plan(sleep: i64, guard: i64, repair: i64) -> RestPlan {
     let h = |x: i64| u32::try_from(x).unwrap_or(0);
-    RestPlan { sleep: h(sleep), guard: h(guard), repair: h(repair) }
+    RestPlan {
+        sleep: h(sleep),
+        guard: h(guard),
+        repair: h(repair),
+    }
 }

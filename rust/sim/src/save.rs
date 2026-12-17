@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::Sim;
 use crate::clock::WorldClock;
 use crate::inventory::Inventory;
 use crate::needs::Needs;
 use crate::rng::Rng;
 use crate::world::{Actor, ActorId, Fire, WEAPON_MAX};
-use crate::Sim;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
@@ -73,7 +73,10 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
         weapon_durability: sim.weapon_durability,
         rng: sim.rng,
     });
-    Ok(ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())?)
+    Ok(ron::ser::to_string_pretty(
+        &file,
+        ron::ser::PrettyConfig::default(),
+    )?)
 }
 
 pub fn from_str(s: &str) -> Result<Sim, SaveError> {

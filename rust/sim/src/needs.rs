@@ -17,7 +17,11 @@ pub struct Needs {
 
 impl Default for Needs {
     fn default() -> Self {
-        Self { food: NEED_MAX, drink: NEED_MAX, rest: NEED_MAX }
+        Self {
+            food: NEED_MAX,
+            drink: NEED_MAX,
+            rest: NEED_MAX,
+        }
     }
 }
 

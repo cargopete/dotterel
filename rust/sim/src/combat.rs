@@ -36,7 +36,11 @@ pub struct Stability {
 
 impl Default for Stability {
     fn default() -> Self {
-        Self { value: STABILITY_MAX, since_hit: REGEN_DELAY_S, staggers: Vec::new() }
+        Self {
+            value: STABILITY_MAX,
+            since_hit: REGEN_DELAY_S,
+            staggers: Vec::new(),
+        }
     }
 }
 
@@ -81,13 +85,20 @@ mod tests {
     use Reaction::*;
 
     fn hits(s: &mut Stability, impacts: &[(f32, f64)], counts: bool) -> Vec<Reaction> {
-        impacts.iter().map(|&(i, t)| s.take_impact(i, t, counts)).collect()
+        impacts
+            .iter()
+            .map(|&(i, t)| s.take_impact(i, t, counts))
+            .collect()
     }
 
     #[test]
     fn drains_to_knockdown_and_refills() {
         let mut s = Stability::default();
-        let r = hits(&mut s, &[(30.0, 0.0), (30.0, 1.0), (30.0, 2.0), (30.0, 3.0)], false);
+        let r = hits(
+            &mut s,
+            &[(30.0, 0.0), (30.0, 1.0), (30.0, 2.0), (30.0, 3.0)],
+            false,
+        );
         assert_eq!(r, [Flinch, Stagger, Stagger, Knockdown]);
         assert_eq!(s.value, STABILITY_MAX);
     }
@@ -95,14 +106,23 @@ mod tests {
     #[test]
     fn three_staggers_in_window_knock_down_enemies_only() {
         let light = [(55.0, 0.0), (5.0, 1.0), (5.0, 2.0)];
-        assert_eq!(hits(&mut Stability::default(), &light, true), [Stagger, Stagger, Knockdown]);
-        assert_eq!(hits(&mut Stability::default(), &light, false), [Stagger, Stagger, Stagger]);
+        assert_eq!(
+            hits(&mut Stability::default(), &light, true),
+            [Stagger, Stagger, Knockdown]
+        );
+        assert_eq!(
+            hits(&mut Stability::default(), &light, false),
+            [Stagger, Stagger, Stagger]
+        );
     }
 
     #[test]
     fn staggers_outside_window_do_not_count() {
         let spaced = [(55.0, 0.0), (1.0, 5.0), (1.0, 9.0)];
-        assert_eq!(hits(&mut Stability::default(), &spaced, true), [Stagger, Stagger, Stagger]);
+        assert_eq!(
+            hits(&mut Stability::default(), &spaced, true),
+            [Stagger, Stagger, Stagger]
+        );
     }
 
     #[test]

@@ -51,7 +51,12 @@ impl Actor {
             ActorKind::Dummy => Vitals::new(100.0, 0.0, 0.0),
             ActorKind::Bandit => Vitals::new(60.0, 100.0, 0.0),
         };
-        Self { kind, vitals, stability: Stability::default(), position: [0.0; 3] }
+        Self {
+            kind,
+            vitals,
+            stability: Stability::default(),
+            position: [0.0; 3],
+        }
     }
 }
 
@@ -118,16 +123,23 @@ impl Sim {
     }
 
     pub(crate) fn player_mut(&mut self) -> Option<&mut Actor> {
-        self.actors.values_mut().find(|a| a.kind == ActorKind::Player)
+        self.actors
+            .values_mut()
+            .find(|a| a.kind == ActorKind::Player)
     }
 
     pub fn player_position(&self) -> [f32; 3] {
-        self.actors.values().find(|a| a.kind == ActorKind::Player).map_or([0.0; 3], |a| a.position)
+        self.actors
+            .values()
+            .find(|a| a.kind == ActorKind::Player)
+            .map_or([0.0; 3], |a| a.position)
     }
 
     pub fn near_fire(&self) -> bool {
         let p = self.player_position();
-        self.fires.iter().any(|f| f.out_at > self.clock.seconds && distance(f.position, p) <= FIRE_RANGE)
+        self.fires
+            .iter()
+            .any(|f| f.out_at > self.clock.seconds && distance(f.position, p) <= FIRE_RANGE)
     }
 
     pub fn ambient_c(&self) -> f32 {
@@ -147,9 +159,17 @@ impl Sim {
     }
 
     pub fn spend_stamina(&mut self, id: ActorId, amount: f32) -> bool {
-        let Some(kind) = self.actor(id).map(|a| a.kind) else { return false };
-        let mult = if kind == ActorKind::Player { self.modifiers().stamina_burn } else { 1.0 };
-        self.actors.get_mut(&id).is_some_and(|a| a.vitals.spend_stamina(amount, mult))
+        let Some(kind) = self.actor(id).map(|a| a.kind) else {
+            return false;
+        };
+        let mult = if kind == ActorKind::Player {
+            self.modifiers().stamina_burn
+        } else {
+            1.0
+        };
+        self.actors
+            .get_mut(&id)
+            .is_some_and(|a| a.vitals.spend_stamina(amount, mult))
     }
 
     pub fn apply_hit(&mut self, id: ActorId, damage: f32, impact: f32) -> Option<HitOutcome> {
@@ -161,12 +181,24 @@ impl Sim {
         actor.vitals.take_damage(damage);
         let counts = actor.kind != ActorKind::Player;
         let reaction = actor.stability.take_impact(impact, now, counts);
-        Some(HitOutcome { reaction, dead: !actor.vitals.alive() })
+        Some(HitOutcome {
+            reaction,
+            dead: !actor.vitals.alive(),
+        })
     }
 
     /// The player's own swing: a blunt blade does half damage, and every hit dulls it.
-    pub fn player_strike(&mut self, target: ActorId, damage: f32, impact: f32) -> Option<HitOutcome> {
-        let damage = if self.weapon_durability > 0.0 { damage } else { damage * 0.5 };
+    pub fn player_strike(
+        &mut self,
+        target: ActorId,
+        damage: f32,
+        impact: f32,
+    ) -> Option<HitOutcome> {
+        let damage = if self.weapon_durability > 0.0 {
+            damage
+        } else {
+            damage * 0.5
+        };
         let outcome = self.apply_hit(target, damage, impact)?;
         self.weapon_durability = (self.weapon_durability - 1.0).max(0.0);
         Some(outcome)
@@ -175,7 +207,10 @@ impl Sim {
     pub fn revive(&mut self, id: ActorId) {
         if let Some(a) = self.actors.get_mut(&id) {
             let position = a.position;
-            *a = Actor { position, ..Actor::new(a.kind) };
+            *a = Actor {
+                position,
+                ..Actor::new(a.kind)
+            };
         }
     }
 
@@ -202,7 +237,10 @@ impl Sim {
             return false;
         }
         let out_at = self.clock.seconds + FIRE_HOURS * HOUR;
-        self.fires.push(Fire { position: self.player_position(), out_at });
+        self.fires.push(Fire {
+            position: self.player_position(),
+            out_at,
+        });
         true
     }
 
@@ -224,7 +262,8 @@ impl Sim {
     pub(crate) fn pass_time(&mut self, game_seconds: u64) {
         let m = self.modifiers();
         self.clock.advance(game_seconds);
-        self.needs.tick(game_seconds as f32, m.food_drain, m.drink_drain);
+        self.needs
+            .tick(game_seconds as f32, m.food_drain, m.drink_drain);
         let drain = m.health_drain_per_s * game_seconds as f32 / TIME_SCALE as f32;
         if drain > 0.0
             && let Some(p) = self.player_mut()
@@ -244,7 +283,11 @@ impl Sim {
         let regen = self.modifiers().stamina_regen;
         self.pass_time(whole as u64);
         for a in self.actors.values_mut() {
-            let mult = if a.kind == ActorKind::Player { regen } else { 1.0 };
+            let mult = if a.kind == ActorKind::Player {
+                regen
+            } else {
+                1.0
+            };
             a.vitals.tick(dt as f32, mult);
             a.stability.tick(dt as f32);
         }
@@ -285,8 +328,14 @@ mod tests {
 
     #[test]
     fn eating_and_drinking() {
-        let mut sim = Sim::default();
-        sim.needs = Needs { food: 100.0, drink: 100.0, rest: 100.0 };
+        let mut sim = Sim {
+            needs: Needs {
+                food: 100.0,
+                drink: 100.0,
+                rest: 100.0,
+            },
+            ..Default::default()
+        };
         assert!(sim.consume(ItemId::Water));
         assert!(sim.consume(ItemId::Ration));
         assert_eq!((sim.needs.food, sim.needs.drink), (450.0, 500.0));

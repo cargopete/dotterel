@@ -49,7 +49,10 @@ impl RestPlan {
 
 impl Sim {
     pub fn rest(&mut self, plan: RestPlan, danger: f64) -> RestOutcome {
-        let mut outcome = RestOutcome { hours: 0, ambushed: false };
+        let mut outcome = RestOutcome {
+            hours: 0,
+            ambushed: false,
+        };
         if plan.total() == 0 || plan.total() > MAX_REST_HOURS {
             return outcome;
         }
@@ -79,11 +82,13 @@ impl Sim {
                 self.needs.sleep_hour();
                 if let Some(p) = self.player_mut() {
                     let v = &mut p.vitals;
-                    v.stamina.heal_burn(v.stamina.max * SLEEP_HEALS_BURNT_STAMINA);
+                    v.stamina
+                        .heal_burn(v.stamina.max * SLEEP_HEALS_BURNT_STAMINA);
                     v.health.heal_burn(v.health.max * SLEEP_HEALS_BURNT_HEALTH);
                     v.health.restore(v.health.max * SLEEP_RESTORES_HEALTH);
                     let room = v.mana.max * MANA_BURN_LIMIT - v.mana.burnt;
-                    v.mana.burn((v.mana.max * SLEEP_BURNS_MANA).min(room.max(0.0)));
+                    v.mana
+                        .burn((v.mana.max * SLEEP_BURNS_MANA).min(room.max(0.0)));
                 }
             }
             Activity::Repair => {
@@ -109,15 +114,39 @@ mod tests {
     fn guarded_rest_is_never_ambushed() {
         let (mut s, _) = sim();
         for _ in 0..200 {
-            let o = s.rest(RestPlan { sleep: 4, guard: 4, repair: 0 }, 10.0);
-            assert_eq!(o, RestOutcome { hours: 8, ambushed: false });
+            let o = s.rest(
+                RestPlan {
+                    sleep: 4,
+                    guard: 4,
+                    repair: 0,
+                },
+                10.0,
+            );
+            assert_eq!(
+                o,
+                RestOutcome {
+                    hours: 8,
+                    ambushed: false
+                }
+            );
         }
     }
 
     #[test]
     fn unguarded_sleep_gets_ambushed_eventually() {
         let (mut s, _) = sim();
-        let ambushed = (0..200).filter(|_| s.rest(RestPlan { sleep: 8, ..Default::default() }, 1.0).ambushed).count();
+        let ambushed = (0..200)
+            .filter(|_| {
+                s.rest(
+                    RestPlan {
+                        sleep: 8,
+                        ..Default::default()
+                    },
+                    1.0,
+                )
+                .ambushed
+            })
+            .count();
         // 1 - 0.88^8 is about 64%.
         assert!((100..160).contains(&ambushed), "{ambushed}");
     }
@@ -128,7 +157,14 @@ mod tests {
         s.needs.rest = 0.0;
         s.actor_mut(p).unwrap().vitals.stamina.burn(40.0);
         s.actor_mut(p).unwrap().vitals.mana = crate::vitals::Pool::full(100.0);
-        s.rest(RestPlan { sleep: 2, guard: 2, repair: 0 }, 1.0);
+        s.rest(
+            RestPlan {
+                sleep: 2,
+                guard: 2,
+                repair: 0,
+            },
+            1.0,
+        );
         let v = &s.actor(p).unwrap().vitals;
         assert_eq!(v.stamina.burnt, 15.0);
         assert_eq!(v.stamina.current, v.stamina.cap());
@@ -142,7 +178,14 @@ mod tests {
     fn repair_restores_the_blade() {
         let (mut s, _) = sim();
         s.weapon_durability = 10.0;
-        s.rest(RestPlan { repair: 2, guard: 2, ..Default::default() }, 1.0);
+        s.rest(
+            RestPlan {
+                repair: 2,
+                guard: 2,
+                ..Default::default()
+            },
+            1.0,
+        );
         assert_eq!(s.weapon_durability, 60.0);
     }
 
@@ -150,6 +193,16 @@ mod tests {
     fn rejects_empty_and_oversized_plans() {
         let (mut s, _) = sim();
         assert_eq!(s.rest(RestPlan::default(), 1.0).hours, 0);
-        assert_eq!(s.rest(RestPlan { sleep: 13, ..Default::default() }, 1.0).hours, 0);
+        assert_eq!(
+            s.rest(
+                RestPlan {
+                    sleep: 13,
+                    ..Default::default()
+                },
+                1.0
+            )
+            .hours,
+            0
+        );
     }
 }
