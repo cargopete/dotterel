@@ -29,6 +29,14 @@ around, defeats the bandit, and saves vista PNGs for review.
 Out of scope for Stage 1: quests, talents, weather, spoilage and cooking, co-op, saving changes
 beyond what the prototype already has.
 
+## Working rules
+
+- **Gray-box first:** keep spending at $0 and prove pivots, collision, camera, movement and hitboxes on plain gray-box geometry or procedural Blender placeholders before replacing anything with finished art or audio.
+- **One corner before the whole village:** lock one small stretch of Hollin Bridge (a few buildings, terrain and lighting) as the quality floor before building out the rest of the area.
+- **Two-take proof:** gameplay changes must prove that different inputs produce different outcomes (for example walking past the bandit versus fighting and defeating it). Label every screenshot or clip as `playable` or `scripted`.
+- **Debug on the mannequin first:** when movement, camera or melee looks off, isolate the cause on the gray-box or mannequin before touching art or regenerating meshes.
+- **Same-camera A/B with rollback:** keep the last playable version intact, compare visual or feel changes from the exact same camera and scripted inputs, and revert if the new take is worse.
+
 ## Later
 
 Quests and villagers, survival systems, more regions and enemies. Decided after the Stage 1 review.
