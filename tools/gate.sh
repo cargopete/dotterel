@@ -22,16 +22,19 @@ check() {
 }
 
 vista() {
-    local png="$PWD/artifacts/vistas/main.png" colors
-    mkdir -p "$(dirname "$png")" || return 1
-    # Invalidate any previous capture before starting Godot.
-    : > "$png" || return 1
-    LIBGL_ALWAYS_SOFTWARE=1 timeout 120s xvfb-run -a godot --path godot \
-        --rendering-method gl_compatibility -s res://tests/screenshot.gd -- "$png" || return 1
-    [[ -s "$png" ]] || return 1
-    colors=$(identify -format '%k' "png:$png") || return 1
-    echo "$png ($colors colors)"
-    (( colors > 1 ))
+    local dir="$PWD/artifacts/vistas" name png colors
+    mkdir -p "$dir" || return 1
+    # Invalidate any previous captures before starting Godot.
+    rm -f "$dir/village.png" "$dir/bridge.png" "$dir/overlook.png"
+    LIBGL_ALWAYS_SOFTWARE=1 timeout 240s xvfb-run -a godot --path godot \
+        --rendering-method gl_compatibility -s res://tests/screenshot.gd -- "$dir" || return 1
+    for name in village bridge overlook; do
+        png="$dir/$name.png"
+        [[ -s "$png" ]] || return 1
+        colors=$(identify -format '%k' "png:$png") || return 1
+        echo "$png ($colors colors)"
+        (( colors > 1000 )) || return 1
+    done
 }
 
 check formatting cargo fmt --all --check

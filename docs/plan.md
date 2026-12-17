@@ -40,3 +40,7 @@ beyond what the prototype already has.
 ## Later
 
 Quests and villagers, survival systems, more regions and enemies. Decided after the Stage 1 review.
+
+## Hollin Bridge assets
+
+`tools/assets/gen_assets.py` regenerates every mesh in `godot/assets/*.glb` (`blender --background --python tools/assets/gen_assets.py`). Props are wrapped in `godot/scenes/props/*.tscn`, assembled in `godot/scenes/village.tscn`, with the river in `scenes/river.tscn`. Reference vistas (scripted, HUD hidden) are in `docs/vistas/`; `tools/gate.sh` writes fresh ones to `artifacts/vistas/`.

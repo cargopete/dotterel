@@ -43,6 +43,14 @@ func _run() -> void:
 		var got = hit.get("position", null)
 		_check(got != null and absf(got.y - w.y) < 0.02, "collider matches mesh at %s: mesh %.3f, collider %s" % [v, w.y, got])
 
+	# Hollin Bridge: the arch deck is solid and walkable, the river bed is carved below the water.
+	var deck := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 20, 18), Vector3(0, -20, 18), 1))
+	_check(not deck.is_empty() and deck.position.y > 1.0, "bridge deck is solid at its crown (%s)" % [deck.get("position", null)])
+	var bank := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 20, 11), Vector3(0, -20, 11), 1))
+	_check(not bank.is_empty() and absf(bank.position.y) < 0.3, "bridge approach meets the bank (%s)" % [bank.get("position", null)])
+	_check(terrain.height_at(-20.0, Terrain.river_z(-20.0)) < Terrain.WATER_Y - 0.5, "river channel lies below the water plane")
+	_check(terrain.height_at(0.0, 0.0) == 0.0 and terrain.height_at(-9.0, 6.0) == 0.0, "village square and lane are flat ground")
+
 	var results: Array[String] = []
 	player.struck.connect(func(_t, r): results.append(r))
 	for i in 4:

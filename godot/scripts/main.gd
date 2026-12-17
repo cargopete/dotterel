@@ -34,6 +34,10 @@ func _ready() -> void:
 
 	terrain = Terrain.new()
 	add_child(terrain)
+	add_child(preload("res://scenes/river.tscn").instantiate())
+	var village: Village = preload("res://scenes/village.tscn").instantiate()
+	add_child(village)
+	village.scatter(terrain)
 
 	player = Player.new()
 	player.sim = sim
@@ -68,14 +72,14 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	# Sun up at 06:00, down at 18:00.
+	# Sun up at 06:00, down at 18:00; kept low and warm so the day reads as golden hour.
 	var angle := (sim.hour_of_day() - 6.0) / 12.0 * PI
 	var daylight := clampf(sin(angle), 0.0, 1.0)
-	_sun.rotation = Vector3(-clampf(angle, 0.05, PI - 0.05), -0.6, 0)
-	_sun.light_energy = 1.1 * daylight
+	_sun.rotation = Vector3(-(0.3 + 0.35 * daylight), 0.5, 0)
+	_sun.light_energy = 1.25 * daylight
 	_sky_mat.energy_multiplier = 0.06 + 0.94 * daylight
-	_env.ambient_light_energy = 0.12 + 0.88 * daylight
-	_env.fog_light_color = Color(0.05, 0.06, 0.09).lerp(Color(0.62, 0.62, 0.58), daylight)
+	_env.ambient_light_energy = 0.12 + 0.98 * daylight
+	_env.fog_light_color = Color(0.05, 0.06, 0.09).lerp(Color(0.86, 0.72, 0.58), daylight)
 
 
 func _physics_process(_delta: float) -> void:
@@ -317,9 +321,13 @@ func _bind_inputs() -> void:
 func _build_environment() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
 	_sky_mat = sky_mat
-	sky_mat.sky_top_color = Color(0.32, 0.42, 0.55)
-	sky_mat.sky_horizon_color = Color(0.68, 0.66, 0.6)
-	sky_mat.ground_horizon_color = Color(0.5, 0.48, 0.42)
+	sky_mat.sky_top_color = Color(0.22, 0.38, 0.68)
+	sky_mat.sky_horizon_color = Color(0.96, 0.74, 0.52)
+	sky_mat.sky_curve = 0.18
+	sky_mat.ground_horizon_color = Color(0.86, 0.68, 0.5)
+	sky_mat.ground_bottom_color = Color(0.62, 0.5, 0.4)
+	sky_mat.sun_angle_max = 40.0
+	sky_mat.sun_curve = 0.12
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	var env := Environment.new()
@@ -327,17 +335,21 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.1
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.62, 0.62, 0.58)
-	env.fog_density = 0.012
+	env.fog_light_color = Color(0.86, 0.72, 0.58)
+	env.fog_density = 0.007
+	env.fog_sky_affect = 0.15
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
 	_sun = sun
-	sun.light_energy = 1.1
+	sun.light_color = Color(1.0, 0.84, 0.64)
+	sun.light_energy = 1.25
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 150.0
+	sun.directional_shadow_max_distance = 120.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	add_child(sun)
