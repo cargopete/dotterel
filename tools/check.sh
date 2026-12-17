@@ -5,8 +5,10 @@ cd "$(dirname "$0")/.."
 # Keep Godot's user:// data (saves written by the smoke test) inside the checkout, so the
 # smoke test also works where the home directory is read-only, such as a sandboxed worker.
 export XDG_DATA_HOME="$PWD/.godot-user"
-cargo test -q -p sim
-cargo build -q -p gd_bridge
+if [[ ${1:-} != --smoke-only ]]; then
+    cargo test -q -p sim
+    cargo build -q -p gd_bridge
+fi
 cd godot
 # Refreshes the class_name cache. Godot 4.7.2 once segfaulted leaving the headless editor
 # after a successful import, hence the tolerance and the check that follows.

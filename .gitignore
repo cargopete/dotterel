@@ -2,3 +2,4 @@
 godot/.godot/
 *.import
 .godot-user/
+/artifacts/vistas/
