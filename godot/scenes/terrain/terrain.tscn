@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/terrain.gd" id="1_hn2sr"]
+
+[node name="Terrain" type="StaticBody3D" unique_id=1669899756]
+script = ExtResource("1_hn2sr")

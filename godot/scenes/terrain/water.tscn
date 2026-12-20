@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://shaders/water.gdshader" id="1_0y5y4"]
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_m067l"]
+frequency = 0.03
+fractal_octaves = 3
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_xh0ar"]
+noise = SubResource("FastNoiseLite_m067l")
+seamless = true
+as_normal_map = true
+bump_strength = 6.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_mgx1b"]
+render_priority = 0
+shader = ExtResource("1_0y5y4")
+shader_parameter/ripples = SubResource("NoiseTexture2D_xh0ar")
+shader_parameter/deep_colour = null
+shader_parameter/shallow_colour = null
+shader_parameter/sky_colour = null
+shader_parameter/flow = null
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_h06pr"]
+size = Vector2(260, 260)
+subdivide_width = 1
+subdivide_depth = 1
+
+[node name="Water" type="MeshInstance3D" unique_id=2015838226]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0)
+material_override = SubResource("ShaderMaterial_mgx1b")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_h06pr")

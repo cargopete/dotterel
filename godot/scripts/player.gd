@@ -49,13 +49,9 @@ func _ready() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	_visual.add_child(_box_mesh(Vector3(0, 0.9, 0), null, 0.35))
-	_visual.add_child(_box_mesh(Vector3(0, 1.5, -0.35), Vector3(0.15, 0.15, 0.3)))
-
-	_sword = Node3D.new()
-	_sword.position = Vector3(0.35, 1.2, 0)
-	_visual.add_child(_sword)
-	_sword.add_child(_box_mesh(Vector3(0, 0, -0.5), Vector3(0.06, 0.06, 1.0)))
+	var model: Node3D = load("res://scenes/characters/warrior.tscn").instantiate()
+	_visual.add_child(model)
+	_sword = model.get_node("Model/Sword")
 
 	_sweep = ShapeCast3D.new()
 	var box := BoxShape3D.new()
@@ -80,21 +76,6 @@ func _ready() -> void:
 	arm.add_excluded_object(get_rid())
 	_pitch.add_child(arm)
 	arm.add_child(Camera3D.new())
-
-
-func _box_mesh(pos: Vector3, size, capsule_radius := 0.0) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	if capsule_radius > 0.0:
-		var m := CapsuleMesh.new()
-		m.radius = capsule_radius
-		m.height = 1.8
-		mi.mesh = m
-	else:
-		var m := BoxMesh.new()
-		m.size = size
-		mi.mesh = m
-	mi.position = pos
-	return mi
 
 
 func _unhandled_input(event: InputEvent) -> void:
