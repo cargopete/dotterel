@@ -55,7 +55,7 @@ void fragment() {
 		+ two_scale(albedo_3, p / tiles.w) * w.a;
 	// Lush meadow green, a lighter lane surface.
 	col = mix(col, col * vec3(0.78, 1.12, 0.62), w.r);
-	col = mix(col, col * 1.55, w.g);
+	col = mix(col, col * 1.3, w.g);
 	// Slow colour drift across the meadow.
 	float drift = vnoise(wpos.xz * 0.045);
 	col *= mix(vec3(0.82, 0.86, 0.72), vec3(1.12, 1.08, 0.95), drift);
