@@ -24,7 +24,7 @@ func _run() -> void:
 	main.player.controls_enabled = false
 	var cam := Camera3D.new()
 	root.add_child(cam)
-	for i in 40:
+	for i in 8:
 		await process_frame
 	for v: Dictionary in VIEWS:
 		if args.size() > 1 and not args.has(v.name):
@@ -35,7 +35,7 @@ func _run() -> void:
 		cam.global_position = eye
 		cam.look_at(v.target)
 		cam.make_current()
-		for i in 6:
+		for i in 3:
 			await process_frame
 		var path := "%s/%s.png" % [args[0], v.name]
 		root.get_viewport().get_texture().get_image().save_png(path)

@@ -23,11 +23,12 @@ check() {
 
 # Every PNG below must be non-empty with more than one colour. xvfb gets a 1600x900 screen so the
 # window is not clamped.
+# At 30 simulated fps the eight attack frames land mid-swing even on slow llvmpipe runners.
 capture() {
     local out=$1 timeout=$2 script=$3
     shift 3
     LIBGL_ALWAYS_SOFTWARE=1 timeout "$timeout" xvfb-run -a -s "-screen 0 1600x900x24" godot --path godot \
-        --rendering-method gl_compatibility --resolution 1600x900 -s "$script" -- "$out" "$@" || return 1
+        --rendering-method gl_compatibility --resolution 1600x900 --fixed-fps 30 -s "$script" -- "$out" "$@" || return 1
 }
 
 verify_png() {
