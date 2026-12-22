@@ -47,11 +47,26 @@ func _take_avoid() -> void:
 	print("take  avoid: walk past the bandit")
 	_check(await _follow(ROUTE), "leaves the village")
 	await _still("playthrough_avoid")
+	if _player.has_method("start_jump"):
+		await _jump()
 	_check(await _follow([PAST_BANDIT]), "reaches the far side of the bandit")
 	_check(_closest > Bandit.AGGRO_RANGE, "keeps out of his sight (closest %.1f m)" % _closest)
 	_check(_bandit.state == Bandit.State.IDLE and _sim.is_alive(_bandit.actor_id), "bandit is alive and never noticed")
 	_check(_health(_player.actor_id) == 100.0, "player is unhurt")
 	_check(_sim.weapon_durability() == 100.0, "blade is unused")
+
+
+func _jump() -> void:
+	_check(_player.call("start_jump"), "jumps in the lane")
+	var ground := _player.global_position.y
+	var peak := ground
+	var airborne := false
+	for i in 90:
+		await _step()
+		peak = maxf(peak, _player.global_position.y)
+		airborne = airborne or not _player.is_on_floor()
+	_check(airborne and peak - ground > 0.5, "the jump leaves the ground (%.2f m)" % (peak - ground))
+	_check(_player.is_on_floor() and absf(_player.global_position.y - ground) < 0.1, "and lands safely")
 
 
 func _take_fight() -> void:
