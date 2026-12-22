@@ -1,4 +1,6 @@
 use godot::prelude::*;
+use sim::attacks::{self, AttackId};
+use sim::combat::{Defence, GUARD_MAX};
 use sim::inventory::ItemId;
 use sim::rest::RestPlan;
 use sim::{ActorId, ActorKind, HitOutcome, Sim};
@@ -62,6 +64,14 @@ fn item_id(name: &GString) -> Option<ItemId> {
     parsed
 }
 
+fn attack_id(name: &GString) -> Option<AttackId> {
+    let parsed = AttackId::parse(&name.to_string());
+    if parsed.is_none() {
+        godot_error!("unknown attack {name}");
+    }
+    parsed
+}
+
 #[godot_api]
 impl SimWorld {
     #[func]
@@ -86,10 +96,38 @@ impl SimWorld {
         outcome_str(self.sim.apply_hit(id(actor), damage, impact))
     }
 
-    /// As `apply_hit`, but wears the player's blade.
+    /// Pays the stamina for an attack; false means too winded to start it.
     #[func]
-    fn player_strike(&mut self, target: i64, damage: f32, impact: f32) -> GString {
-        outcome_str(self.sim.player_strike(id(target), damage, impact))
+    fn begin_attack(&mut self, attacker: i64, attack: GString) -> bool {
+        attack_id(&attack).is_some_and(|a| self.sim.begin_attack(id(attacker), a))
+    }
+
+    /// One attack landing. `guarding` means the target's guard is up and facing the blow; the two
+    /// times are how long it has been up and how long it was down before. Adds "block",
+    /// "guard_break", "parry" and "parry+knockdown" (the attacker falls) to `apply_hit`'s results.
+    #[func]
+    fn strike(
+        &mut self,
+        attacker: i64,
+        attack: GString,
+        target: i64,
+        guarding: bool,
+        held_s: f32,
+        rested_s: f32,
+    ) -> GString {
+        let defence = guarding.then_some(Defence { held_s, rested_s });
+        outcome_str(
+            attack_id(&attack).and_then(|a| self.sim.strike(id(attacker), a, id(target), defence)),
+        )
+    }
+
+    /// [windup, active, recover] in seconds; empty for an unknown attack.
+    #[func]
+    fn attack_timing(&self, attack: GString) -> PackedFloat32Array {
+        attack_id(&attack).map_or_else(PackedFloat32Array::new, |a| {
+            let d = attacks::attack(a);
+            [d.windup, d.active, d.recover].into_iter().collect()
+        })
     }
 
     #[func]
@@ -242,6 +280,14 @@ impl SimWorld {
         ]
         .into_iter()
         .collect()
+    }
+
+    /// How much of the guard is left, 0.0 to 1.0.
+    #[func]
+    fn guard_fraction(&self, actor: i64) -> f32 {
+        self.sim
+            .actor(id(actor))
+            .map_or(0.0, |a| a.guard.value / GUARD_MAX)
     }
 
     /// [food, drink, rest]

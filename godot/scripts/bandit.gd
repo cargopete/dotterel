@@ -7,34 +7,60 @@ signal state_changed(state: State)
 const SPEED := 3.4
 const AGGRO_RANGE := 16.0
 const REACH := 1.9
-const WINDUP_S := 0.6
-const STRIKE_S := 0.15
-const RECOVER_S := 0.8
-const ATTACK_COST := 20.0
-const DAMAGE := 14.0
-const IMPACT := 35.0
+const SWING := "bandit_swing"
+const OVERHEAD := "bandit_overhead"
+const OVERHEAD_CHANCE := 0.3
+const GUARD_CHANCE := 0.85
+const GUARD_S := 0.7
+const STAGGER_S := 0.5
+const PARRIED_S := 1.4
+const DOWN_S := 1.6
+## The telegraph lights up this long before the blow. A parry has to be raised within
+## `PARRY_WINDOW_S` of it, so the difference is the time the player gets to react.
+const CUE_LEAD := 0.4
+const SWING_COMMIT := 0.15
+const SWING_ARC := 0.5
+const OVERHEAD_ARC := 0.85
+const STEP_SPEED := 1.2
+const LUNGE_SPEED := 5.0
+const PATROL := Vector3(6, 0, 3)
+const PATROL_PAUSE_S := 2.0
+const PATROL_TIMEOUT_S := 12.0
 const FLEE_BELOW := 0.2
 const GRAVITY := 20.0
 const BASE_COLOUR := Color(1.0, 1.0, 1.0)
 const WARN_COLOUR := Color(1.0, 0.55, 0.1)
+const OVERHEAD_COLOUR := Color(1.0, 0.1, 0.1)
 
-enum State { IDLE, CHASE, WINDUP, STRIKE, RECOVER, STAGGERED, DOWN, FLEE, DEAD }
+enum State { IDLE, CHASE, GUARD, WINDUP, STRIKE, RECOVER, STAGGERED, DOWN, FLEE, DEAD }
 
 var sim: SimWorld
 var actor_id := 0
 var target: Player
 var home := Vector3.ZERO
 var state := State.IDLE
+var attack := SWING
+var rng := RandomNumberGenerator.new()
 
 var _t := 0.0
 var _landed := false
 var _visual: Node3D
 var _mat: StandardMaterial3D
+var _club: Node3D
+var _timing := PackedFloat32Array()
+var _stagger_s := STAGGER_S
+var _hitstop_t := 0.0
+var _saw_swing := false
+var _outbound := true
+var _pause_t := PATROL_PAUSE_S
 
 
 func _ready() -> void:
-	collision_layer = 1 | 2
-	collision_mask = 1
+	# Layer 1 is the world, 2 is anyone who can be hit; the camera arm only sees the world.
+	collision_layer = 2
+	collision_mask = 1 | 2
+	platform_floor_layers = 1
+	add_to_group("foes")
 	var col := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.38
@@ -53,9 +79,24 @@ func _ready() -> void:
 	for mi: MeshInstance3D in meshes:
 		mi.material_override = _mat
 	_mat.albedo_color = BASE_COLOUR
+	var club := MeshInstance3D.new()
+	var cb := BoxMesh.new()
+	cb.size = Vector3(0.1, 0.1, 0.9)
+	club.mesh = cb
+	club.position.z = -0.45
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.3, 0.2, 0.12)
+	club.material_override = wood
+	_club = Node3D.new()
+	_club.position = Vector3(0.4, 1.1, 0)
+	_club.add_child(club)
+	_visual.add_child(_club)
 
 
 func _physics_process(delta: float) -> void:
+	if _hitstop_t > 0.0:
+		_hitstop_t -= delta
+		return
 	if is_on_floor():
 		velocity.y = 0.0
 	else:
@@ -64,10 +105,12 @@ func _physics_process(delta: float) -> void:
 	var to := target.global_position - global_position
 	to.y = 0.0
 	var dist := to.length()
+	var swing_started := target.swinging() and not _saw_swing
+	_saw_swing = target.swinging()
 
 	match state:
 		State.IDLE:
-			_move((home - global_position) * Vector3(1, 0, 1), SPEED * 0.5 if global_position.distance_to(home) > 1.0 else 0.0)
+			_patrol()
 			if dist < AGGRO_RANGE:
 				_enter(State.CHASE)
 		State.CHASE:
@@ -75,40 +118,48 @@ func _physics_process(delta: float) -> void:
 				_enter(State.FLEE)
 			elif dist > AGGRO_RANGE * 1.5:
 				_enter(State.IDLE)
+			elif swing_started and dist <= REACH + 0.8 and rng.randf() < GUARD_CHANCE:
+				_enter(State.GUARD)
 			elif dist <= REACH:
-				if sim.spend_stamina(actor_id, ATTACK_COST):
-					_enter(State.WINDUP)
-				else:
-					_enter(State.RECOVER)
+				_start_attack(OVERHEAD if rng.randf() < OVERHEAD_CHANCE else SWING)
 			else:
 				_move(to, SPEED)
-		State.WINDUP:
+		State.GUARD:
 			_move(to, 0.0)
-			_mat.albedo_color = BASE_COLOUR.lerp(WARN_COLOUR, _t / WINDUP_S)
-			if _t >= WINDUP_S:
+			if _t >= GUARD_S:
+				_enter(State.CHASE)
+		State.WINDUP:
+			var left := _timing[0] - _t
+			# He follows you until he commits, and he commits to the overhead early.
+			if left > (CUE_LEAD if attack == OVERHEAD else SWING_COMMIT):
+				_move(to, STEP_SPEED if dist > REACH * 0.8 else 0.0)
+			else:
+				velocity = Vector3(0, velocity.y, 0)
+			_telegraph(left)
+			if left <= 0.0:
 				_landed = false
 				_enter(State.STRIKE)
 		State.STRIKE:
-			_move(Vector3.ZERO, 0.0)
 			var facing := -global_basis.z
-			if not _landed and dist <= REACH + 0.3 and facing.dot(to.normalized()) > 0.5:
+			var lunge := facing * (LUNGE_SPEED if dist > REACH * 0.8 else 0.0)
+			velocity = Vector3(lunge.x, velocity.y, lunge.z)
+			var arc := OVERHEAD_ARC if attack == OVERHEAD else SWING_ARC
+			if not _landed and dist <= REACH + 0.3 and facing.dot(to.normalized()) > arc:
 				_landed = true
-				target.receive_hit(DAMAGE, IMPACT)
-			if _t >= STRIKE_S:
-				_mat.albedo_color = BASE_COLOUR
+				_on_landed(target.receive_attack(self, attack))
+			if state == State.STRIKE and _t >= _timing[1]:
 				_enter(State.RECOVER)
 		State.RECOVER:
 			_move(Vector3.ZERO, 0.0)
-			if _t >= RECOVER_S:
+			if _t >= _timing[2]:
 				_enter(State.CHASE)
 		State.STAGGERED:
 			_move(Vector3.ZERO, 0.0)
-			if _t >= 0.6:
-				_enter(State.CHASE)
+			if _t >= _stagger_s:
+				_enter(State.FLEE if _health_fraction() < FLEE_BELOW else State.GUARD)
 		State.DOWN:
 			_move(Vector3.ZERO, 0.0)
-			if _t >= 1.6:
-				_visual.rotation.x = 0.0
+			if _t >= DOWN_S:
 				_enter(State.CHASE)
 		State.FLEE:
 			_move(-to, SPEED * 1.1)
@@ -116,12 +167,97 @@ func _physics_process(delta: float) -> void:
 				_enter(State.IDLE)
 		State.DEAD:
 			_move(Vector3.ZERO, 0.0)
+	if state != State.DEAD:
+		_pose(delta)
 	move_and_slide()
+
+
+## Between home and a point near it, with a pause at each end.
+func _patrol() -> void:
+	var to := (home + PATROL if _outbound else home) - global_position
+	to.y = 0.0
+	if to.length() > 0.6 and _t < PATROL_TIMEOUT_S:
+		_pause_t = PATROL_PAUSE_S
+		_move(to, SPEED * 0.4)
+		return
+	_move(Vector3.ZERO, 0.0)
+	_pause_t -= get_physics_process_delta_time()
+	if _pause_t <= 0.0:
+		_outbound = not _outbound
+		_t = 0.0
+
+
+func _start_attack(which: String) -> void:
+	if not sim.begin_attack(actor_id, which):
+		_timing = sim.attack_timing(SWING)
+		_enter(State.RECOVER)
+		return
+	attack = which
+	_timing = sim.attack_timing(which)
+	_enter(State.WINDUP)
+
+
+## What the player made of the blow.
+func _on_landed(result: String) -> void:
+	if result.begins_with("parry"):
+		_hitstop_t = Player.HITSTOP
+		if result.ends_with("+knockdown"):
+			_enter(State.DOWN)
+		else:
+			_stagger(PARRIED_S)
+
+
+func _stagger(seconds: float) -> void:
+	_stagger_s = seconds
+	_enter(State.STAGGERED)
+
+
+## His guard is up and the attacker is in front of it.
+func guards_against(attacker: Node3D) -> bool:
+	var to := attacker.global_position - global_position
+	to.y = 0.0
+	return state == State.GUARD and (-global_basis.z).dot(to.normalized()) > SWING_ARC
+
+
+## Warms up through the wind-up, then lights up `CUE_LEAD` before the blow: raise the guard on it.
+func _telegraph(left: float) -> void:
+	var colour := OVERHEAD_COLOUR if attack == OVERHEAD else WARN_COLOUR
+	var lit := left <= CUE_LEAD
+	_mat.albedo_color = colour if lit else BASE_COLOUR.lerp(colour, 0.6 * _t / _timing[0])
+	_mat.emission_enabled = lit
+	_mat.emission = colour
+	_mat.emission_energy_multiplier = 2.0
+
+
+func _pose(delta: float) -> void:
+	var lean := 0.0
+	var club := Vector3.ZERO
+	match state:
+		State.GUARD:
+			lean = 0.08
+			club = Vector3(0.9, 0.9, 0)
+		State.WINDUP:
+			lean = 0.3 if attack == OVERHEAD else 0.18
+			club = Vector3(2.2, 0, 0) if attack == OVERHEAD else Vector3(0, -1.4, 0)
+		State.STRIKE:
+			lean = -0.35
+			club = Vector3(-0.6, 0, 0) if attack == OVERHEAD else Vector3(0, 1.4, 0)
+		State.STAGGERED:
+			lean = 0.4
+		State.DOWN:
+			lean = 1.45 if _t < DOWN_S - 0.4 else 0.0
+	var speed := 30.0 if state == State.STRIKE else 10.0
+	_visual.rotation.x = lerpf(_visual.rotation.x, lean, minf(speed * delta, 1.0))
+	if _club:
+		_club.rotation = _club.rotation.lerp(club, minf(speed * delta, 1.0))
 
 
 func _enter(next: State) -> void:
 	state = next
 	_t = 0.0
+	if next != State.STRIKE:
+		_mat.albedo_color = BASE_COLOUR
+		_mat.emission_enabled = false
 	state_changed.emit(next)
 
 
@@ -142,15 +278,13 @@ func _health_fraction() -> float:
 func reset_to_home() -> void:
 	global_position = home
 	velocity = Vector3.ZERO
-	_mat.albedo_color = BASE_COLOUR
 	_enter(State.IDLE)
 
 
 func on_struck(result: String) -> void:
 	if state == State.DEAD or result.is_empty():
 		return
-	_mat.albedo_color = Color.WHITE
-	create_tween().tween_property(_mat, "albedo_color", BASE_COLOUR, 0.25)
+	_hitstop_t = Player.HITSTOP
 	if result.ends_with("+dead"):
 		_enter(State.DEAD)
 		create_tween().tween_property(_visual, "rotation:x", -1.5, 0.4)
@@ -159,8 +293,19 @@ func on_struck(result: String) -> void:
 		get_tree().create_timer(4.0).timeout.connect(queue_free)
 		return
 	match result.get_slice("+", 0):
+		"block":
+			_start_attack(SWING)
+			return
+		"guard_break":
+			_stagger(PARRIED_S)
 		"stagger":
-			_enter(State.STAGGERED)
+			# He is committed to the overhead: only a knockdown stops it.
+			if state != State.WINDUP or attack != OVERHEAD:
+				_stagger(STAGGER_S)
 		"knockdown":
 			_enter(State.DOWN)
-			create_tween().tween_property(_visual, "rotation:x", -1.45, 0.25)
+		_:
+			if state == State.IDLE:
+				_enter(State.CHASE)
+	_mat.albedo_color = Color.WHITE
+	create_tween().tween_property(_mat, "albedo_color", BASE_COLOUR, 0.25)

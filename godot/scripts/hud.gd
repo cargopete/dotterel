@@ -1,29 +1,81 @@
 class_name Hud
 extends CanvasLayer
 
+const HELP := """WASD move   Shift sprint   Space dodge
+LMB swing   RMB guard; raise it when he lights up to parry
+E pick up   1 eat   2 drink   C fire   G drop pack   R rest
+F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
+const TARGET_RANGE := 16.0
+
 var sim: SimWorld
 var player: Player
-var dummy: Dummy
+## Returns the live Array[Bandit].
+var bandits: Callable
 
+var _health: Bar
+var _stamina: Bar
+var _guard: Bar
 var _label: Label
+var _help: Label
 var _message: Label
 var _message_t := 0.0
+var _target_box: VBoxContainer
+var _target_health: Bar
+var _target_stability: Bar
+var _pain: ColorRect
+var _told_about_pack := false
 
 
 func _ready() -> void:
-	_label = _make_label(Vector2(16, 16))
-	_message = _make_label(Vector2(16, 0))
-	_message.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_message.position = Vector2(16, -60)
-	_message.add_theme_font_size_override("font_size", 22)
+	_pain = ColorRect.new()
+	_pain.color = Color(0.6, 0.0, 0.0, 0.0)
+	_pain.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_pain)
+
+	var box := VBoxContainer.new()
+	box.position = Vector2(16, 16)
+	add_child(box)
+	_health = Bar.make(Vector2(300, 18), Color(0.72, 0.16, 0.13))
+	_stamina = Bar.make(Vector2(300, 12), Color(0.35, 0.62, 0.25))
+	_guard = Bar.make(Vector2(300, 6), Color(0.8, 0.78, 0.65))
+	for b: Bar in [_health, _stamina, _guard]:
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		box.add_child(b)
+	_label = _make_label(box, 16)
+
+	_target_box = VBoxContainer.new()
+	_target_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_target_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_target_box.offset_top = 24
+	add_child(_target_box)
+	var title := _make_label(_target_box, 18)
+	title.text = "Bandit"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_target_health = Bar.make(Vector2(360, 14), Color(0.72, 0.16, 0.13))
+	_target_stability = Bar.make(Vector2(360, 6), Color(0.85, 0.7, 0.3))
+	_target_box.add_child(_target_health)
+	_target_box.add_child(_target_stability)
+	_target_box.hide()
+
+	var foot := VBoxContainer.new()
+	foot.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	foot.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	foot.offset_left = 16
+	foot.offset_bottom = -16
+	add_child(foot)
+	_message = _make_label(foot, 22)
+	_help = _make_label(foot, 16)
+	_help.text = HELP
+
+	player.hurt.connect(_on_hurt)
 
 
-func _make_label(pos: Vector2) -> Label:
+func _make_label(parent: Node, font_size: int) -> Label:
 	var l := Label.new()
-	l.position = pos
-	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	add_child(l)
+	parent.add_child(l)
 	return l
 
 
@@ -32,27 +84,62 @@ func flash(text: String) -> void:
 	_message_t = 5.0
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_help"):
+		_help.visible = not _help.visible
+
+
+func _on_hurt(result: String) -> void:
+	var soaked := result == "dodged" or result == "block" or result.begins_with("parry")
+	if soaked:
+		return
+	_pain.color.a = 0.18
+	if player.dodging() and sim.modifiers()[2] < 0.5 and not _told_about_pack:
+		_told_about_pack = true
+		flash("The pack drags at your dodge. G drops it.")
+
+
+## The nearest bandit who has noticed the player.
+func _target() -> Bandit:
+	var best: Bandit = null
+	var best_dist := TARGET_RANGE
+	for b in bandits.call():
+		if not is_instance_valid(b) or b.state == Bandit.State.IDLE or b.state == Bandit.State.DEAD:
+			continue
+		var dist: float = b.global_position.distance_to(player.global_position)
+		if dist < best_dist:
+			best = b
+			best_dist = dist
+	return best
+
+
 func _process(delta: float) -> void:
 	_message_t -= delta
 	_message.visible = _message_t > 0.0
+	_pain.color.a = move_toward(_pain.color.a, 0.0, 0.8 * delta)
+
 	var p := sim.vitals(player.actor_id)
-	var d := sim.vitals(dummy.actor_id)
+	if p.size() < 7:
+		return
+	_health.set_values(p[0] / p[2], p[1] / p[2])
+	_stamina.set_values(p[3] / p[5], p[4] / p[5])
+	var guard := sim.guard_fraction(player.actor_id)
+	_guard.set_values(guard)
+	_guard.modulate.a = 1.0 if player.guarding() or guard < 1.0 else 0.0
+
+	var foe := _target()
+	_target_box.visible = foe != null
+	if foe:
+		var v := sim.vitals(foe.actor_id)
+		_target_health.set_values(v[0] / v[2])
+		_target_stability.set_values(v[6] / 100.0)
+
 	var n := sim.needs()
 	var t := sim.temperature()
-	if p.size() < 7 or d.size() < 7:
-		return
 	var statuses := sim.statuses()
 	_label.text = "\n".join([
-		"%s    %.1f °C, feels %.1f °C" % [sim.clock_text(), t[0], t[1]],
-		"Health   %3.0f / %3.0f   burnt %.1f" % [p[0], p[2] - p[1], p[1]],
-		"Stamina  %3.0f / %3.0f   burnt %.1f" % [p[3], p[5] - p[4], p[4]],
-		"Food %4.0f   Drink %4.0f   Rest %4.0f" % [n[0], n[1], n[2]],
+		"%s    %.0f °C, feels %.0f °C" % [sim.clock_text(), t[0], t[1]],
+		"Food %.0f%%   Drink %.0f%%   Rest %.0f%%   Blade %.0f%%" % [n[0] / 10.0, n[1] / 10.0, n[2] / 10.0, sim.weapon_durability()],
 		"Status: %s" % (", ".join(statuses) if statuses.size() > 0 else "fine"),
-		"Blade %.0f%%" % sim.weapon_durability(),
 		sim.inventory_text(),
-		"",
-		"Dummy  health %3.0f   stability %3.0f   %s" % [d[0], d[6], dummy.last_result],
-		"",
-		"WASD move   Shift sprint   Space dodge   LMB swing   Esc release mouse",
-		"E pick up   1 eat   2 drink   C fire   G drop pack   R rest   F5 save   F9 load   M mute",
 	])

@@ -101,6 +101,9 @@ func _on_blow(sound: String, victim: Node3D, result: String) -> void:
 	if result.is_empty() or result == "dodged":
 		return
 	var reaction := result.get_slice("+", 0)
+	# A blow taken on the guard lands, but does not wound.
+	if reaction in ["block", "parry"]:
+		sound = "hit"
 	var heavy := sound == "hit" and reaction in ["stagger", "knockdown"]
 	cue("heavy_hit" if heavy else sound, victim.global_position)
 	if reaction == "knockdown" or result.ends_with("+dead"):

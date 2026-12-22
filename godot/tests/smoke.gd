@@ -92,6 +92,10 @@ func _run() -> void:
 		_check_stream(sound, main.sound._streams[sound])
 	# The birds call when they like; everything else must have a cause.
 	var heard: Array[String] = []
+	# The roaming bandit's patrol is heard too, so he holds still while we listen.
+	for roamer: Bandit in main.bandits:
+		roamer.process_mode = Node.PROCESS_MODE_DISABLED
+		roamer.velocity = Vector3.ZERO
 	main.sound.played.connect(func(cue):
 		if cue not in Soundscape.AMBIENT:
 			heard.append(cue))
@@ -102,7 +106,9 @@ func _run() -> void:
 		_check(player.start_attack(), "swing %d starts" % (i + 1))
 		await _frames(40)
 	_check(results == ["flinch", "stagger", "stagger", "knockdown"], "one hit per swing, stability ladder: %s" % [results])
-	_check(heard == ["swing", "hit", "swing", "heavy_hit", "swing", "heavy_hit", "swing", "heavy_hit", "fall"], "each swing and hit is heard once: %s" % [heard])
+	# A swing may lunge a stride towards the target; footsteps are checked further down.
+	var blows := heard.filter(func(cue): return cue != "step")
+	_check(blows == ["swing", "hit", "swing", "heavy_hit", "swing", "heavy_hit", "swing", "heavy_hit", "fall"], "each swing and hit is heard once: %s" % [heard])
 
 	var pv := sim.vitals(player.actor_id)
 	var dv := sim.vitals(main.dummy.actor_id)
@@ -118,6 +124,10 @@ func _run() -> void:
 	heard.clear()
 	_check(player.start_dodge(Vector3.LEFT) and player.receive_hit(5.0, 0.0) == "dodged", "dodge without the pack is clean")
 	_check(heard == ["dodge"], "a dodged blow makes no hit sound: %s" % [heard])
+	heard.clear()
+	player.hurt.emit("block")
+	player.hurt.emit("parry")
+	_check(heard == ["hit", "hit"], "a blow taken on the guard does not sound like a wound: %s" % [heard])
 	await _frames(40)
 	_check(not sim.pick_up_pack(), "pack out of reach after dodging away")
 	player.global_position = sim.dropped_pack()[0]

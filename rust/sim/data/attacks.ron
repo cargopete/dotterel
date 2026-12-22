@@ -1,0 +1,5 @@
+[
+    (id: PlayerSwing, name: "player_swing", damage: 18.0, impact: 30.0, stamina: 12.0, windup: 0.18, active: 0.16, recover: 0.26),
+    (id: BanditSwing, name: "bandit_swing", damage: 20.0, impact: 35.0, stamina: 20.0, windup: 0.6, active: 0.15, recover: 0.8),
+    (id: BanditOverhead, name: "bandit_overhead", damage: 32.0, impact: 60.0, stamina: 30.0, windup: 0.95, active: 0.15, recover: 1.1),
+]
