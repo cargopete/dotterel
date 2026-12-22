@@ -2,6 +2,7 @@ class_name Bandit
 extends CharacterBody3D
 
 signal died
+signal state_changed(state: State)
 
 const SPEED := 3.4
 const AGGRO_RANGE := 16.0
@@ -121,6 +122,7 @@ func _physics_process(delta: float) -> void:
 func _enter(next: State) -> void:
 	state = next
 	_t = 0.0
+	state_changed.emit(next)
 
 
 func _move(dir: Vector3, speed: float) -> void:

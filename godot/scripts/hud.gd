@@ -54,5 +54,5 @@ func _process(delta: float) -> void:
 		"Dummy  health %3.0f   stability %3.0f   %s" % [d[0], d[6], dummy.last_result],
 		"",
 		"WASD move   Shift sprint   Space dodge   LMB swing   Esc release mouse",
-		"E pick up   1 eat   2 drink   C fire   G drop pack   R rest   F5 save   F9 load",
+		"E pick up   1 eat   2 drink   C fire   G drop pack   R rest   F5 save   F9 load   M mute",
 	])

@@ -2,6 +2,10 @@ class_name Player
 extends CharacterBody3D
 
 signal struck(target: Node3D, result: String)
+## Any blow that reached the player, including "dodged".
+signal hurt(result: String)
+signal swung
+signal dodged
 signal defeated
 
 const WALK_SPEED := 4.0
@@ -110,8 +114,10 @@ func invulnerable() -> bool:
 
 func receive_hit(damage: float, impact: float) -> String:
 	if invulnerable():
+		hurt.emit("dodged")
 		return "dodged"
 	var result: String = sim.apply_hit(actor_id, damage, impact)
+	hurt.emit(result)
 	match result.get_slice("+", 0):
 		"stagger":
 			_interrupt(0.45)
@@ -149,6 +155,7 @@ func start_attack() -> bool:
 		return false
 	_swing_t = 0.0
 	_swing_hits.clear()
+	swung.emit()
 	return true
 
 
@@ -164,6 +171,7 @@ func start_dodge(dir: Vector3) -> bool:
 	_dodge_iframes = m[2] > 0.5
 	_dodge_dir = dir.normalized()
 	_dodge_t = 0.0
+	dodged.emit()
 	return true
 
 
