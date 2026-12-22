@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::attacks::{AttackId, attack};
 use crate::clock::{HOUR, TIME_SCALE, WorldClock};
-use crate::combat::{Reaction, Stability};
+use crate::combat::{Defence, Guard, PARRY_IMPACT, Reaction, Stability};
 use crate::inventory::{Inventory, ItemId, distance, item};
 use crate::modifiers::{self, Modifiers};
 use crate::needs::{NEED_MAX, Needs};
@@ -41,6 +42,9 @@ pub struct Actor {
     pub kind: ActorKind,
     pub vitals: Vitals,
     pub stability: Stability,
+    /// Not saved: a fight never spans a load.
+    #[serde(skip)]
+    pub guard: Guard,
     pub position: [f32; 3],
 }
 
@@ -49,12 +53,13 @@ impl Actor {
         let vitals = match kind {
             ActorKind::Player => Vitals::new(100.0, 100.0, 0.0),
             ActorKind::Dummy => Vitals::new(100.0, 0.0, 0.0),
-            ActorKind::Bandit => Vitals::new(60.0, 100.0, 0.0),
+            ActorKind::Bandit => Vitals::new(110.0, 100.0, 0.0),
         };
         Self {
             kind,
             vitals,
             stability: Stability::default(),
+            guard: Guard::default(),
             position: [0.0; 3],
         }
     }
@@ -187,21 +192,50 @@ impl Sim {
         })
     }
 
-    /// The player's own swing: a blunt blade does half damage, and every hit dulls it.
-    pub fn player_strike(
+    /// Pays for an attack. False means too winded to start it.
+    pub fn begin_attack(&mut self, attacker: ActorId, id: AttackId) -> bool {
+        self.spend_stamina(attacker, attack(id).stamina)
+    }
+
+    /// One attack landing on one target. `defence` is the target's guard if it is up and facing
+    /// the blow. Only the player parries. The player's blade dulls with every contact, and a
+    /// blunt one does half damage.
+    pub fn strike(
         &mut self,
+        attacker: ActorId,
+        id: AttackId,
         target: ActorId,
-        damage: f32,
-        impact: f32,
+        defence: Option<Defence>,
     ) -> Option<HitOutcome> {
-        let damage = if self.weapon_durability > 0.0 {
-            damage
-        } else {
-            damage * 0.5
+        let def = attack(id);
+        let target_kind = self.actor(target).filter(|a| a.vitals.alive())?.kind;
+        let mut damage = def.damage;
+        if self.actor(attacker)?.kind == ActorKind::Player {
+            if self.weapon_durability <= 0.0 {
+                damage *= 0.5;
+            }
+            self.weapon_durability = (self.weapon_durability - 1.0).max(0.0);
+        }
+        let Some(defence) = defence else {
+            return self.apply_hit(target, damage, def.impact);
         };
-        let outcome = self.apply_hit(target, damage, impact)?;
-        self.weapon_durability = (self.weapon_durability - 1.0).max(0.0);
-        Some(outcome)
+        let reaction = if target_kind == ActorKind::Player && defence.parries() {
+            match self.apply_hit(attacker, 0.0, PARRY_IMPACT)?.reaction {
+                Reaction::Knockdown => Reaction::ParryKnockdown,
+                _ => Reaction::Parry,
+            }
+        } else {
+            let target = self.actor_mut(target)?;
+            let reaction = target.guard.soak(def.impact);
+            if reaction == Reaction::GuardBreak {
+                target.vitals.take_damage(damage);
+            }
+            reaction
+        };
+        Some(HitOutcome {
+            reaction,
+            dead: !self.actor(target)?.vitals.alive(),
+        })
     }
 
     pub fn revive(&mut self, id: ActorId) {
@@ -256,6 +290,7 @@ impl Sim {
             h.current = h.cap() * 0.5;
             p.vitals.stamina.fill();
             p.stability = Stability::default();
+            p.guard = Guard::default();
         }
     }
 
@@ -290,6 +325,7 @@ impl Sim {
             };
             a.vitals.tick(dt as f32, mult);
             a.stability.tick(dt as f32);
+            a.guard.tick(dt as f32);
         }
     }
 }
@@ -315,6 +351,81 @@ mod tests {
         assert!(sim.apply_hit(d, 1.0, 1.0).is_none());
         sim.revive(d);
         assert!(sim.apply_hit(d, 1.0, 1.0).is_some());
+    }
+
+    fn duel() -> (Sim, ActorId, ActorId) {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        let b = sim.spawn(ActorKind::Bandit);
+        (sim, p, b)
+    }
+
+    const FRESH: Option<Defence> = Some(Defence {
+        held_s: 0.1,
+        rested_s: 9.0,
+    });
+    const HELD: Option<Defence> = Some(Defence {
+        held_s: 1.0,
+        rested_s: 9.0,
+    });
+
+    #[test]
+    fn open_blocked_and_parried_swings_differ() {
+        let reaction = |defence| {
+            let (mut sim, p, b) = duel();
+            let o = sim.strike(b, AttackId::BanditSwing, p, defence).unwrap();
+            let hp = sim.actor(p).unwrap().vitals.health.current;
+            (o.reaction, hp, sim.actor(b).unwrap().stability.value)
+        };
+        assert_eq!(reaction(None), (Reaction::Flinch, 80.0, 100.0));
+        assert_eq!(reaction(HELD), (Reaction::Block, 100.0, 100.0));
+        assert_eq!(reaction(FRESH), (Reaction::Parry, 100.0, 40.0));
+    }
+
+    #[test]
+    fn overhead_breaks_a_held_guard_but_can_be_parried() {
+        let (mut sim, p, b) = duel();
+        let mut hit = |d| sim.strike(b, AttackId::BanditOverhead, p, d).unwrap();
+        assert_eq!(hit(HELD).reaction, Reaction::GuardBreak);
+        assert_eq!(hit(HELD).reaction, Reaction::GuardBreak, "still broken");
+        assert_eq!(hit(FRESH).reaction, Reaction::Parry);
+        assert_eq!(hit(FRESH).reaction, Reaction::ParryKnockdown);
+        let hp = sim.actor(p).unwrap().vitals.health.current;
+        assert_eq!(hp, 100.0 - 2.0 * 32.0, "breaks go through, parries do not");
+    }
+
+    #[test]
+    fn bandits_block_but_never_parry() {
+        let (mut sim, p, b) = duel();
+        let o = sim.strike(p, AttackId::PlayerSwing, b, FRESH).unwrap();
+        assert_eq!(o.reaction, Reaction::Block);
+        assert_eq!(sim.actor(p).unwrap().stability.value, 100.0);
+        assert_eq!(sim.weapon_durability, WEAPON_MAX - 1.0);
+    }
+
+    #[test]
+    fn a_blunt_blade_does_half_damage() {
+        let (mut sim, p, b) = duel();
+        sim.weapon_durability = 0.0;
+        let before = sim.actor(b).unwrap().vitals.health.current;
+        sim.strike(p, AttackId::PlayerSwing, b, None).unwrap();
+        let after = sim.actor(b).unwrap().vitals.health.current;
+        assert_eq!(before - after, attack(AttackId::PlayerSwing).damage * 0.5);
+    }
+
+    #[test]
+    fn strikes_on_the_dead_do_nothing() {
+        let (mut sim, p, b) = duel();
+        sim.apply_hit(b, 999.0, 0.0);
+        assert!(sim.strike(p, AttackId::PlayerSwing, b, None).is_none());
+        assert_eq!(sim.weapon_durability, WEAPON_MAX);
+    }
+
+    #[test]
+    fn an_attack_costs_its_stamina() {
+        let (mut sim, p, _) = duel();
+        assert!(sim.begin_attack(p, AttackId::PlayerSwing));
+        assert_eq!(sim.actor(p).unwrap().vitals.stamina.current, 88.0);
     }
 
     #[test]

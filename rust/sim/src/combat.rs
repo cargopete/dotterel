@@ -7,11 +7,29 @@ const REGEN_PER_S: f32 = 15.0;
 const STAGGER_WINDOW_S: f64 = 8.0;
 const STAGGERS_FOR_KNOCKDOWN: usize = 3;
 
+pub const GUARD_MAX: f32 = 50.0;
+const GUARD_REGEN_DELAY_S: f32 = 2.0;
+const GUARD_REGEN_PER_S: f32 = 25.0;
+/// A guard raised this recently turns the blow aside instead of soaking it.
+pub const PARRY_WINDOW_S: f32 = 0.2;
+/// The guard has to have been down this long first, so tapping it is not a defence.
+pub const PARRY_REST_S: f32 = 0.5;
+/// What a parry does to the attacker's stability: enough to stagger from full.
+pub const PARRY_IMPACT: f32 = 60.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
     Flinch,
     Stagger,
     Knockdown,
+    /// Soaked by the guard, no health lost.
+    Block,
+    /// The guard gives way: the blow goes through and the defender reels.
+    GuardBreak,
+    /// Turned aside at the last moment; the attacker staggers.
+    Parry,
+    /// As `Parry`, and the attacker goes down.
+    ParryKnockdown,
 }
 
 impl Reaction {
@@ -20,6 +38,61 @@ impl Reaction {
             Reaction::Flinch => "flinch",
             Reaction::Stagger => "stagger",
             Reaction::Knockdown => "knockdown",
+            Reaction::Block => "block",
+            Reaction::GuardBreak => "guard_break",
+            Reaction::Parry => "parry",
+            Reaction::ParryKnockdown => "parry+knockdown",
+        }
+    }
+}
+
+/// A raised guard facing the blow, timed by the engine because the sim only ticks at 10 Hz.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Defence {
+    /// Seconds the guard has been up.
+    pub held_s: f32,
+    /// Seconds it was down before that.
+    pub rested_s: f32,
+}
+
+impl Defence {
+    pub fn parries(&self) -> bool {
+        self.held_s <= PARRY_WINDOW_S && self.rested_s >= PARRY_REST_S
+    }
+}
+
+/// Blocked impact drains this instead of stability. A broken guard stays empty until it has had
+/// time to recover, so holding it up forever is not a defence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Guard {
+    pub value: f32,
+    since_hit: f32,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Self {
+            value: GUARD_MAX,
+            since_hit: GUARD_REGEN_DELAY_S,
+        }
+    }
+}
+
+impl Guard {
+    pub fn soak(&mut self, impact: f32) -> Reaction {
+        self.since_hit = 0.0;
+        self.value -= impact;
+        if self.value <= 0.0 {
+            self.value = 0.0;
+            return Reaction::GuardBreak;
+        }
+        Reaction::Block
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        self.since_hit += dt;
+        if self.since_hit >= GUARD_REGEN_DELAY_S {
+            self.value = (self.value + GUARD_REGEN_PER_S * dt).min(GUARD_MAX);
         }
     }
 }
@@ -123,6 +196,37 @@ mod tests {
             hits(&mut Stability::default(), &spaced, true),
             [Stagger, Stagger, Stagger]
         );
+    }
+
+    #[test]
+    fn guard_soaks_then_breaks_and_stays_broken() {
+        let mut g = Guard::default();
+        assert_eq!(g.soak(35.0), Block);
+        assert_eq!(g.value, 15.0);
+        assert_eq!(g.soak(35.0), GuardBreak);
+        assert_eq!(g.soak(1.0), GuardBreak);
+        for _ in 0..50 {
+            g.tick(0.1);
+        }
+        assert_eq!(g.value, GUARD_MAX);
+    }
+
+    #[test]
+    fn guard_regen_waits_for_delay() {
+        let mut g = Guard::default();
+        g.soak(35.0);
+        g.tick(1.9);
+        assert_eq!(g.value, 15.0);
+        g.tick(0.2);
+        assert_eq!(g.value, 20.0);
+    }
+
+    #[test]
+    fn only_a_fresh_rested_guard_parries() {
+        let parries = |held_s, rested_s| Defence { held_s, rested_s }.parries();
+        assert!(parries(0.1, 5.0));
+        assert!(!parries(0.3, 5.0), "too early is a plain block");
+        assert!(!parries(0.1, 0.1), "tapping is not a parry");
     }
 
     #[test]
