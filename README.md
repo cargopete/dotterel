@@ -13,8 +13,9 @@ world, quests, professions and progression are in `docs/design/`.
   and packs, temperature, rest, clock, RNG, RON saves. Tested with `cargo test -p sim`.
 - `rust/gd_bridge` - gdext (`godot` 0.5.6, `api-4-7`) bridge exposing `SimWorld` to GDScript.
 - `godot/` - the Godot 4.7 project: `main.tscn`, scripts for the player, bandit, terrain, HUD and
-  rest menu, and the headless smoke test in `tests/smoke.gd`.
-- `tools/check.sh` - sim tests, bridge build, headless Godot smoke test.
+  rest menu, and the headless tests: `tests/smoke.gd`, and `tests/fight.gd`, where scripted players
+  fight the bandit.
+- `tools/check.sh` - sim tests, bridge build, headless Godot smoke and fight tests.
 - `docs/plan.md` - stages and the current Stage 1 scope.
 
 ## Requirements
@@ -26,6 +27,13 @@ world, quests, professions and progression are in `docs/design/`.
 
 ```sh
 tools/check.sh
+```
+
+After changing a number in `rust/sim/data/attacks.ron` or the bandit's behaviour, see what it does to
+the fight. The policies are `passive`, `mash`, `turtle`, `parry`, `dodge` and `dodge_with_pack`:
+
+```sh
+godot --headless --path godot --fixed-fps 60 -s res://tests/fight.gd -- parry 20
 ```
 
 ## Running
