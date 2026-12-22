@@ -2,6 +2,8 @@ class_name Player
 extends CharacterBody3D
 
 signal struck(target: Node3D, result: String)
+## Any blow that reached the player, including "dodged", "block" and "parry".
+signal hurt(result: String)
 signal defeated
 
 const WALK_SPEED := 4.0
@@ -11,12 +13,18 @@ const DODGE_COST := 15.0
 const DODGE_SPEED := 9.0
 const DODGE_TIME := 0.35
 const IFRAME_TIME := 0.25
-const ATTACK_COST := 12.0
-const SWING_DAMAGE := 18.0
-const SWING_IMPACT := 30.0
-const WINDUP := 0.18
-const ACTIVE_END := 0.34
-const SWING_TOTAL := 0.6
+const SWING := "player_swing"
+const GUARD_SPEED := 0.45
+## A press this long before the player is free still counts.
+const BUFFER_TIME := 0.25
+## Swings and guards turn to the nearest foe this close and inside the cone.
+const AIM_RANGE := 3.4
+const AIM_CONE := 0.35
+const LUNGE_SPEED := 3.0
+const HITSTOP := 0.045
+const BLOCKED_STUN := 0.55
+## Any open hit breaks off what the player was doing, so trading blows is a losing deal.
+const FLINCH_STUN := 0.3
 const GRAVITY := 20.0
 const MOUSE_SENSITIVITY := 0.003
 
@@ -31,6 +39,20 @@ var _sword: Node3D
 var _sweep: ShapeCast3D
 var _swing_t := -1.0
 var _swing_hits := {}
+var _swing_yaw := 0.0
+var _swing_lunge := false
+## Guard and dodge may cancel a swing's recovery, but not buy the next swing sooner.
+var _next_swing_t := 0.0
+var _windup := 0.0
+var _active_end := 0.0
+var _swing_total := 0.0
+var _guard_t := -1.0
+var _guard_rest := 99.0
+var _buffered := ""
+var _buffer_t := 0.0
+var _hitstop_t := 0.0
+var _shake := 0.0
+var _camera: Camera3D
 var _dodge_t := -1.0
 var _dodge_dir := Vector3.ZERO
 var _dodge_iframes := true
@@ -39,6 +61,14 @@ var _stun_t := 0.0
 
 
 func _ready() -> void:
+	var timing := sim.attack_timing(SWING)
+	_windup = timing[0]
+	_active_end = _windup + timing[1]
+	_swing_total = _active_end + timing[2]
+	collision_mask = 1 | 2
+	# Only the ground carries the player; standing on someone's head must not.
+	platform_floor_layers = 1
+
 	var col := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.35
@@ -69,17 +99,19 @@ func _ready() -> void:
 	_visual.add_child(_sweep)
 
 	_yaw = Node3D.new()
-	_yaw.position.y = 1.5
+	_yaw.position.y = 1.8
 	add_child(_yaw)
 	_pitch = Node3D.new()
 	_pitch.rotation.x = -0.35
 	_yaw.add_child(_pitch)
 	var arm := SpringArm3D.new()
 	arm.spring_length = 4.0
-	arm.position.x = 0.6
+	# Far enough over the shoulder that the body does not hide who you are fighting.
+	arm.position.x = 1.1
 	arm.add_excluded_object(get_rid())
 	_pitch.add_child(arm)
-	arm.add_child(Camera3D.new())
+	_camera = Camera3D.new()
+	arm.add_child(_camera)
 
 
 func _box_mesh(pos: Vector3, size, capsule_radius := 0.0) -> MeshInstance3D:
@@ -108,11 +140,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event.is_action_pressed("attack"):
 		if captured:
-			start_attack()
+			press("attack")
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event.is_action_pressed("dodge"):
-		start_dodge(_wish_dir())
+		press("dodge")
 
 
 func _wish_dir() -> Vector3:
@@ -126,11 +158,60 @@ func invulnerable() -> bool:
 	return _dodge_t >= 0.0 and _dodge_t < IFRAME_TIME and _dodge_iframes
 
 
+func guarding() -> bool:
+	return _guard_t >= 0.0
+
+
+func swinging() -> bool:
+	return _swing_t >= 0.0 and _swing_t <= _active_end
+
+
+func dodging() -> bool:
+	return _dodge_t >= 0.0
+
+
+## Attack or dodge now, or as soon as the current move lets go.
+func press(action: String) -> void:
+	if not _try(action):
+		_buffered = action
+		_buffer_t = BUFFER_TIME
+
+
+func _try(action: String) -> bool:
+	return start_attack() if action == "attack" else start_dodge(_wish_dir())
+
+
+## A raw hit from nobody in particular; it cannot be guarded.
 func receive_hit(damage: float, impact: float) -> String:
 	if invulnerable():
 		return "dodged"
-	var result: String = sim.apply_hit(actor_id, damage, impact)
+	return _react(sim.apply_hit(actor_id, damage, impact))
+
+
+func receive_attack(from: Node3D, attack: String) -> String:
+	if invulnerable():
+		hurt.emit("dodged")
+		return "dodged"
+	var to := from.global_position - global_position
+	to.y = 0.0
+	var faced := guarding() and (-_visual.global_basis.z).dot(to.normalized()) > AIM_CONE
+	var result: String = sim.strike(from.actor_id, attack, actor_id, faced, _guard_t, _guard_rest)
+	if not result.is_empty():
+		HitSpark.burst(get_parent(), global_position + to * 0.5 + Vector3.UP * 1.5, result)
+	return _react(result)
+
+
+func _react(result: String) -> String:
+	if result.is_empty():
+		return result
+	_shake = 0.05 if result.begins_with("block") else 0.12
 	match result.get_slice("+", 0):
+		"parry":
+			_hitstop_t = HITSTOP
+		"guard_break":
+			_interrupt(0.7)
+		"flinch":
+			_interrupt(FLINCH_STUN)
 		"stagger":
 			_interrupt(0.45)
 		"knockdown":
@@ -139,6 +220,7 @@ func receive_hit(damage: float, impact: float) -> String:
 			tw.tween_property(_visual, "rotation:x", 1.3, 0.2)
 			tw.tween_interval(0.8)
 			tw.tween_property(_visual, "rotation:x", 0.0, 0.3)
+	hurt.emit(result)
 	if result.ends_with("+dead"):
 		defeated.emit()
 	return result
@@ -148,31 +230,40 @@ func recover() -> void:
 	_interrupt(0.0)
 	_stun_t = 0.0
 	_dodge_t = -1.0
+	_buffered = ""
+	_next_swing_t = 0.0
+	_guard_rest = 99.0
 	_visual.rotation.x = 0.0
 	velocity = Vector3.ZERO
 
 
 func _interrupt(stun: float) -> void:
 	_swing_t = -1.0
-	_sword.rotation.y = 0.0
+	_lower_guard()
+	_sword.rotation = Vector3.ZERO
 	_stun_t = maxf(_stun_t, stun)
 
 
 func start_attack() -> bool:
-	if _swing_t >= 0.0 or _dodge_t >= 0.0 or _stun_t > 0.0:
+	if _swing_t >= 0.0 or _next_swing_t > 0.0 or _dodge_t >= 0.0 or _stun_t > 0.0:
 		return false
-	if not sim.spend_stamina(actor_id, ATTACK_COST):
+	if not sim.begin_attack(actor_id, SWING):
 		return false
+	_lower_guard()
+	_aim_swing()
 	_swing_t = 0.0
+	_next_swing_t = _swing_total
 	_swing_hits.clear()
 	return true
 
 
 func start_dodge(dir: Vector3) -> bool:
-	if _dodge_t >= 0.0 or _swing_t >= 0.0 or _stun_t > 0.0:
+	if _dodge_t >= 0.0 or (_swing_t >= 0.0 and _swing_t <= _active_end) or _stun_t > 0.0:
 		return false
 	if not sim.spend_stamina(actor_id, DODGE_COST):
 		return false
+	_end_swing()
+	_lower_guard()
 	if dir.length() < 0.1:
 		dir = _visual.global_basis.z
 	var m := sim.modifiers()
@@ -183,11 +274,83 @@ func start_dodge(dir: Vector3) -> bool:
 	return true
 
 
+## The nearest living foe in reach towards `dir`, or null.
+func _foe_towards(dir: Vector3) -> Node3D:
+	var best: Node3D = null
+	var best_dist := AIM_RANGE
+	for foe: Node3D in get_tree().get_nodes_in_group("foes"):
+		var to := foe.global_position - global_position
+		to.y = 0.0
+		if to.length() < best_dist and dir.dot(to.normalized()) > AIM_CONE and sim.is_alive(foe.actor_id):
+			best = foe
+			best_dist = to.length()
+	return best
+
+
+func _camera_forward() -> Vector3:
+	return Vector3.FORWARD.rotated(Vector3.UP, _yaw.rotation.y)
+
+
+## Swing where the player steers or looks, not where the body happened to stop.
+func _aim_swing() -> void:
+	var dir := _wish_dir()
+	if dir.length() < 0.1:
+		dir = _camera_forward()
+	dir = dir.normalized()
+	var foe := _foe_towards(dir)
+	_swing_lunge = false
+	if foe:
+		dir = foe.global_position - global_position
+		dir.y = 0.0
+		_swing_lunge = dir.length() > 1.5
+	_swing_yaw = atan2(-dir.x, -dir.z)
+
+
+func _lower_guard() -> void:
+	if guarding():
+		_guard_t = -1.0
+		_guard_rest = 0.0
+		_sword.rotation = Vector3.ZERO
+
+
+func _update_guard(delta: float) -> void:
+	var free := controls_enabled and _stun_t <= 0.0 and _dodge_t < 0.0 and not swinging()
+	if not free or not Input.is_action_pressed("guard"):
+		_lower_guard()
+		_guard_rest += delta
+		return
+	if not guarding():
+		_end_swing()
+		_guard_t = 0.0
+		_sword.rotation = Vector3(0.9, 0.9, 0.0)
+	else:
+		_guard_t += delta
+	var dir := _camera_forward()
+	var foe := _foe_towards(dir)
+	if foe:
+		dir = foe.global_position - global_position
+	_visual.rotation.y = lerp_angle(_visual.rotation.y, atan2(-dir.x, -dir.z), minf(25.0 * delta, 1.0))
+
+
+func _process(delta: float) -> void:
+	_shake = move_toward(_shake, 0.0, 0.5 * delta)
+	_camera.h_offset = randf_range(-_shake, _shake)
+	_camera.v_offset = randf_range(-_shake, _shake)
+
+
 func _physics_process(delta: float) -> void:
+	if _hitstop_t > 0.0:
+		_hitstop_t -= delta
+		return
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	var dir := _wish_dir()
 	_stun_t = maxf(_stun_t - delta, 0.0)
+	_next_swing_t -= delta
+	_buffer_t -= delta
+	if not _buffered.is_empty() and (_buffer_t <= 0.0 or _try(_buffered)):
+		_buffered = ""
+	_update_guard(delta)
 
 	if _dodge_t >= 0.0:
 		_dodge_t += delta
@@ -195,18 +358,24 @@ func _physics_process(delta: float) -> void:
 		velocity.z = _dodge_dir.z * _dodge_speed
 		if _dodge_t >= DODGE_TIME:
 			_dodge_t = -1.0
+	elif _swing_t >= 0.0 and _swing_t < _windup and _swing_lunge:
+		var ahead := Vector3.FORWARD.rotated(Vector3.UP, _swing_yaw) * LUNGE_SPEED
+		velocity.x = ahead.x
+		velocity.z = ahead.z
 	elif _swing_t >= 0.0 or _stun_t > 0.0:
 		velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 30.0 * delta)
 	else:
 		var speed := WALK_SPEED
 		var moving := dir.length() > 0.1
-		if moving and Input.is_action_pressed("sprint") and sim.spend_stamina(actor_id, SPRINT_COST_PER_S * delta):
+		if moving and not guarding() and Input.is_action_pressed("sprint") and sim.spend_stamina(actor_id, SPRINT_COST_PER_S * delta):
 			speed = SPRINT_SPEED
 		speed *= sim.modifiers()[0]
+		if guarding():
+			speed *= GUARD_SPEED
 		velocity.x = dir.x * speed
 		velocity.z = dir.z * speed
-		if moving:
+		if moving and not guarding():
 			_visual.rotation.y = lerp_angle(_visual.rotation.y, atan2(-dir.x, -dir.z), 12.0 * delta)
 
 	_advance_swing(delta)
@@ -217,16 +386,21 @@ func _advance_swing(delta: float) -> void:
 	if _swing_t < 0.0:
 		return
 	_swing_t += delta
-	if _swing_t < WINDUP:
-		_sword.rotation.y = lerpf(0.0, -1.4, _swing_t / WINDUP)
-	elif _swing_t <= ACTIVE_END:
-		_sword.rotation.y = lerpf(-1.4, 1.4, (_swing_t - WINDUP) / (ACTIVE_END - WINDUP))
+	_visual.rotation.y = lerp_angle(_visual.rotation.y, _swing_yaw, minf(25.0 * delta, 1.0))
+	if _swing_t < _windup:
+		_sword.rotation.y = lerpf(0.0, -1.4, _swing_t / _windup)
+	elif _swing_t <= _active_end:
+		_sword.rotation.y = lerpf(-1.4, 1.4, (_swing_t - _windup) / (_active_end - _windup))
 		_sweep_hits()
 	else:
-		_sword.rotation.y = lerpf(1.4, 0.0, clampf((_swing_t - ACTIVE_END) / (SWING_TOTAL - ACTIVE_END), 0, 1))
-	if _swing_t >= SWING_TOTAL:
-		_swing_t = -1.0
-		_sword.rotation.y = 0.0
+		_sword.rotation.y = lerpf(1.4, 0.0, clampf((_swing_t - _active_end) / (_swing_total - _active_end), 0, 1))
+	if _swing_t >= _swing_total:
+		_end_swing()
+
+
+func _end_swing() -> void:
+	_swing_t = -1.0
+	_sword.rotation = Vector3.ZERO
 
 
 func _sweep_hits() -> void:
@@ -239,6 +413,14 @@ func _sweep_hits() -> void:
 		if _swing_hits.has(key):
 			continue
 		_swing_hits[key] = true
-		var result: String = sim.player_strike(target.actor_id, SWING_DAMAGE, SWING_IMPACT)
+		var guarded: bool = target.has_method("guards_against") and target.guards_against(self)
+		var result: String = sim.strike(actor_id, SWING, target.actor_id, guarded, 0.0, 0.0)
+		if result.is_empty():
+			continue
+		HitSpark.burst(get_parent(), _sweep.get_collision_point(i), result)
+		_hitstop_t = HITSTOP
 		target.on_struck(result)
 		struck.emit(target, result)
+		if result == "block":
+			_interrupt(BLOCKED_STUN)
+			return

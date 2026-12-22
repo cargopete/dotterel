@@ -56,7 +56,7 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.sim = sim
 	hud.player = player
-	hud.dummy = dummy
+	hud.bandits = func(): return bandits
 	add_child(hud)
 
 	rest_menu = RestMenu.new()
@@ -160,8 +160,11 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	b.target = player
 	b.home = at
 	b.set_meta("ambush", ambush)
+	# Placed before it enters the tree: a body that starts at the origin and then moves shoves
+	# or carries off a player standing there.
+	b.position = at
+	b.died.connect(func(): hud.flash("The bandit is down."))
 	add_child(b)
-	b.global_position = at
 	bandits.append(b)
 	return b
 
@@ -298,7 +301,7 @@ func _bind_inputs() -> void:
 		"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D,
 		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "save": KEY_F5, "load": KEY_F9,
 		"interact": KEY_E, "eat": KEY_1, "drink": KEY_2, "build_fire": KEY_C,
-		"drop_pack": KEY_G, "rest": KEY_R,
+		"drop_pack": KEY_G, "rest": KEY_R, "toggle_help": KEY_F1,
 	}
 	for action: String in keys:
 		if InputMap.has_action(action):
@@ -307,6 +310,11 @@ func _bind_inputs() -> void:
 		var ev := InputEventKey.new()
 		ev.physical_keycode = keys[action]
 		InputMap.action_add_event(action, ev)
+	if not InputMap.has_action("guard"):
+		InputMap.add_action("guard")
+		var right := InputEventMouseButton.new()
+		right.button_index = MOUSE_BUTTON_RIGHT
+		InputMap.action_add_event("guard", right)
 	if not InputMap.has_action("attack"):
 		InputMap.add_action("attack")
 		var click := InputEventMouseButton.new()
