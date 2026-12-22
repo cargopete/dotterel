@@ -1,7 +1,7 @@
 class_name Dummy
 extends StaticBody3D
 
-const BASE_COLOUR := Color(0.55, 0.42, 0.3)
+const BASE_COLOUR := Color(1.0, 1.0, 1.0)
 
 var sim: SimWorld
 var actor_id := 0
@@ -25,16 +25,13 @@ func _ready() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	var mi := MeshInstance3D.new()
-	var m := CapsuleMesh.new()
-	m.radius = 0.4
-	m.height = 1.8
-	mi.mesh = m
-	mi.position.y = 0.9
-	_mat = StandardMaterial3D.new()
+	var model: Node3D = load("res://scenes/characters/monk.tscn").instantiate()
+	_visual.add_child(model)
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	_mat = (meshes[0] as MeshInstance3D).mesh.surface_get_material(0).duplicate()
+	for mi: MeshInstance3D in meshes:
+		mi.material_override = _mat
 	_mat.albedo_color = BASE_COLOUR
-	mi.material_override = _mat
-	_visual.add_child(mi)
 
 	_label = Label3D.new()
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED

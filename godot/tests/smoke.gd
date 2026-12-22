@@ -20,6 +20,22 @@ func _frames(n: int) -> void:
 		await physics_frame
 
 
+func _check_stream(sound: String, wav: AudioStreamWAV) -> void:
+	var peak := 0
+	var jump := 0
+	var last := wav.data.decode_s16(0)
+	for i in range(0, wav.data.size(), 2):
+		var s := wav.data.decode_s16(i)
+		peak = maxi(peak, absi(s))
+		jump = maxi(jump, absi(s - last))
+		last = s
+	_check(peak > 20000 and peak < 32000, "%s is audible and unclipped (peak %d)" % [sound, peak])
+	if wav.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+		_check(absi(wav.data.decode_s16(0) - last) <= jump, "%s loops without a click" % sound)
+	else:
+		_check(absi(last) < 700, "%s ends in silence (%d)" % [sound, last])
+
+
 func _run() -> void:
 	var main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -43,12 +59,56 @@ func _run() -> void:
 		var got = hit.get("position", null)
 		_check(got != null and absf(got.y - w.y) < 0.02, "collider matches mesh at %s: mesh %.3f, collider %s" % [v, w.y, got])
 
+	# Hollin Bridge: the player starts on the village square, the river is carved to the south,
+	# the bridge deck and the houses are solid, and the ground under the lanes is level.
+	_check(Vector2(player.global_position.x, player.global_position.z).length() < 4.0, "player spawns on the village square")
+	var bridge_z := Terrain.river_z(0.0)
+	var bed := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(8, 50, bridge_z), Vector3(8, -50, bridge_z), 1))
+	_check(not bed.is_empty() and bed.position.y < Terrain.WATER_Y - 0.5, "river channel is carved below the waterline: %s" % [bed.get("position", null)])
+	var deck := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 50, bridge_z), Vector3(0, -50, bridge_z), 1))
+	_check(not deck.is_empty() and absf(deck.position.y) < 0.15, "bridge deck is solid at street level: %s" % [deck.get("position", null)])
+	var house := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-7, 50, -13), Vector3(-7, -50, -13), 1))
+	_check(not house.is_empty() and house.position.y > 5.0, "houses have colliders: %s" % [house.get("position", null)])
+	var lane := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 50, 8), Vector3(0, -50, 8), 1))
+	_check(not lane.is_empty() and absf(lane.position.y) < 0.05, "the lane to the bridge is level")
+	# Walk onto the bridge: the player crosses the deck without falling into the river.
+	player.global_position = Vector3(0, 0.3, bridge_z - 12.0)
+	Input.action_press("move_back")
+	for i in 600:
+		await physics_frame
+		if player.global_position.z > bridge_z + 10.0:
+			break
+	Input.action_release("move_back")
+	_check(player.global_position.z > bridge_z + 9.0 and player.global_position.y > -0.2, "player walks over the bridge to the far bank (z=%.1f, y=%.2f)" % [player.global_position.z, player.global_position.y])
+	player.velocity = Vector3.ZERO
+	player.global_position = Vector3(0, 0.5, 0)
+	player._visual.rotation.y = 0.0  # face the dummy again
+	await _frames(30)
+
 	var results: Array[String] = []
 	player.struck.connect(func(_t, r): results.append(r))
+
+	for sound: String in main.sound._streams:
+		_check_stream(sound, main.sound._streams[sound])
+	# The birds call when they like; everything else must have a cause.
+	var heard: Array[String] = []
+	# The roaming bandit's patrol is heard too, so he holds still while we listen.
+	for roamer: Bandit in main.bandits:
+		roamer.process_mode = Node.PROCESS_MODE_DISABLED
+		roamer.velocity = Vector3.ZERO
+	main.sound.played.connect(func(cue):
+		if cue not in Soundscape.AMBIENT:
+			heard.append(cue))
+	await _frames(30)
+	_check(heard.is_empty(), "standing still is quiet: %s" % [heard])
+
 	for i in 4:
 		_check(player.start_attack(), "swing %d starts" % (i + 1))
 		await _frames(40)
 	_check(results == ["flinch", "stagger", "stagger", "knockdown"], "one hit per swing, stability ladder: %s" % [results])
+	# A swing may lunge a stride towards the target; footsteps are checked further down.
+	var blows := heard.filter(func(cue): return cue != "step")
+	_check(blows == ["swing", "hit", "swing", "heavy_hit", "swing", "heavy_hit", "swing", "heavy_hit", "fall"], "each swing and hit is heard once: %s" % [heard])
 
 	var pv := sim.vitals(player.actor_id)
 	var dv := sim.vitals(main.dummy.actor_id)
@@ -61,7 +121,13 @@ func _run() -> void:
 	await _frames(40)
 	_check(sim.drop_pack() and sim.dropped_pack().size() == 1, "pack drops at your feet")
 	_check(sim.modifiers()[2] == 1.0, "i-frames return without the pack")
+	heard.clear()
 	_check(player.start_dodge(Vector3.LEFT) and player.receive_hit(5.0, 0.0) == "dodged", "dodge without the pack is clean")
+	_check(heard == ["dodge"], "a dodged blow makes no hit sound: %s" % [heard])
+	heard.clear()
+	player.hurt.emit("block")
+	player.hurt.emit("parry")
+	_check(heard == ["hit", "hit"], "a blow taken on the guard does not sound like a wound: %s" % [heard])
 	await _frames(40)
 	_check(not sim.pick_up_pack(), "pack out of reach after dodging away")
 	player.global_position = sim.dropped_pack()[0]
@@ -74,18 +140,47 @@ func _run() -> void:
 	_check(is_equal_approx(warm[1] - t[1], 15.0), "fire adds 15 degrees felt")
 	await _frames(2)
 	_check(main._fire_nodes.size() == 1, "fire is drawn")
+	_check(main._fire_nodes[0].find_children("*", "AudioStreamPlayer3D", true, false).any(func(p): return p.playing), "fire crackles")
 
 	var r := sim.rest(4, 4, 0, 1.0)
 	_check(r[0] == 8 and r[1] == 0, "guarded rest runs 8 hours unambushed: %s" % [r])
 	await _frames(2)
 	_check(main._fire_nodes.size() == 0, "fire burnt out during the rest")
 
+	heard.clear()
 	var hp: float = sim.vitals(player.actor_id)[0]
 	var b: Bandit = main.spawn_bandit(player.global_position + Vector3(4, 0.2, 0), true)
 	await _frames(200)
 	_check(sim.vitals(player.actor_id)[0] < hp, "bandit closes and lands a blow (%.0f -> %.0f)" % [hp, sim.vitals(player.actor_id)[0]])
+	var warned := heard.find("windup")
+	_check(heard.has("step") and warned >= 0 and warned < heard.find("hurt"), "bandit is heard coming and winding up before he hits: %s" % [heard])
 	b.on_struck(sim.apply_hit(b.actor_id, 999.0, 0.0))
 	_check(b.state == Bandit.State.DEAD, "bandit dies")
+
+	await _frames(2)
+	heard.clear()
+	# Walks into the body on the way, which must not make it take steps.
+	var from := player.global_position
+	Input.action_press("move_right")
+	await _frames(90)
+	Input.action_release("move_right")
+	var strides := Vector2(player.global_position.x - from.x, player.global_position.z - from.z).length() / 1.4
+	_check(heard.count("step") == heard.size() and absf(heard.size() - strides) <= 1.0, "footsteps match the ground covered: %d heard, %.1f strides" % [heard.size(), strides])
+	await _frames(20)
+	heard.clear()
+	player.global_position = Vector3(0, 0.1, 0)
+	await _frames(20)
+	_check(heard.is_empty(), "being moved is not walking: %s" % [heard])
+	_check(Soundscape.wind_level(14.0) > Soundscape.wind_level(0.0), "wind rises with height")
+	_check(Soundscape.caller_at(12.0) == "robin" and Soundscape.caller_at(0.0) == "owl", "robins by day, owls by night")
+	var mute := InputEventKey.new()
+	mute.physical_keycode = KEY_M
+	mute.pressed = true
+	Input.parse_input_event(mute)
+	# Input arrives per drawn frame, and a slow machine fits several physics ticks into one.
+	await process_frame
+	await process_frame
+	_check(AudioServer.is_bus_mute(0), "M mutes the game")
 
 	var path := "user://smoke.ron"
 	_check(main.save_game(path), "save writes")

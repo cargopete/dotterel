@@ -4,6 +4,8 @@ extends CharacterBody3D
 signal struck(target: Node3D, result: String)
 ## Any blow that reached the player, including "dodged", "block" and "parry".
 signal hurt(result: String)
+signal swung
+signal dodged
 signal defeated
 
 const WALK_SPEED := 4.0
@@ -58,6 +60,7 @@ var _dodge_dir := Vector3.ZERO
 var _dodge_iframes := true
 var _dodge_speed := DODGE_SPEED
 var _stun_t := 0.0
+var _fall: Tween
 
 
 func _ready() -> void:
@@ -79,13 +82,9 @@ func _ready() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	_visual.add_child(_box_mesh(Vector3(0, 0.9, 0), null, 0.35))
-	_visual.add_child(_box_mesh(Vector3(0, 1.5, -0.35), Vector3(0.15, 0.15, 0.3)))
-
-	_sword = Node3D.new()
-	_sword.position = Vector3(0.35, 1.2, 0)
-	_visual.add_child(_sword)
-	_sword.add_child(_box_mesh(Vector3(0, 0, -0.5), Vector3(0.06, 0.06, 1.0)))
+	var model: Node3D = load("res://scenes/characters/warrior.tscn").instantiate()
+	_visual.add_child(model)
+	_sword = model.get_node("Model/Sword")
 
 	_sweep = ShapeCast3D.new()
 	var box := BoxShape3D.new()
@@ -112,21 +111,6 @@ func _ready() -> void:
 	_pitch.add_child(arm)
 	_camera = Camera3D.new()
 	arm.add_child(_camera)
-
-
-func _box_mesh(pos: Vector3, size, capsule_radius := 0.0) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	if capsule_radius > 0.0:
-		var m := CapsuleMesh.new()
-		m.radius = capsule_radius
-		m.height = 1.8
-		mi.mesh = m
-	else:
-		var m := BoxMesh.new()
-		m.size = size
-		mi.mesh = m
-	mi.position = pos
-	return mi
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -184,6 +168,7 @@ func _try(action: String) -> bool:
 ## A raw hit from nobody in particular; it cannot be guarded.
 func receive_hit(damage: float, impact: float) -> String:
 	if invulnerable():
+		hurt.emit("dodged")
 		return "dodged"
 	return _react(sim.apply_hit(actor_id, damage, impact))
 
@@ -216,10 +201,10 @@ func _react(result: String) -> String:
 			_interrupt(0.45)
 		"knockdown":
 			_interrupt(1.3)
-			var tw := create_tween()
-			tw.tween_property(_visual, "rotation:x", 1.3, 0.2)
-			tw.tween_interval(0.8)
-			tw.tween_property(_visual, "rotation:x", 0.0, 0.3)
+			_fall = create_tween()
+			_fall.tween_property(_visual, "rotation:x", 1.3, 0.2)
+			_fall.tween_interval(0.8)
+			_fall.tween_property(_visual, "rotation:x", 0.0, 0.3)
 	hurt.emit(result)
 	if result.ends_with("+dead"):
 		defeated.emit()
@@ -233,6 +218,8 @@ func recover() -> void:
 	_buffered = ""
 	_next_swing_t = 0.0
 	_guard_rest = 99.0
+	if _fall:
+		_fall.kill()
 	_visual.rotation.x = 0.0
 	velocity = Vector3.ZERO
 
@@ -254,6 +241,7 @@ func start_attack() -> bool:
 	_swing_t = 0.0
 	_next_swing_t = _swing_total
 	_swing_hits.clear()
+	swung.emit()
 	return true
 
 
@@ -271,6 +259,7 @@ func start_dodge(dir: Vector3) -> bool:
 	_dodge_iframes = m[2] > 0.5
 	_dodge_dir = dir.normalized()
 	_dodge_t = 0.0
+	dodged.emit()
 	return true
 
 

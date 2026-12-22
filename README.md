@@ -15,7 +15,15 @@ world, quests, professions and progression are in `docs/design/`.
 - `godot/` - the Godot 4.7 project: `main.tscn`, scripts for the player, bandit, terrain, HUD and
   rest menu, and the headless tests: `tests/smoke.gd`, and `tests/fight.gd`, where scripted players
   fight the bandit.
+- `godot/assets/` - CC0 art (Quaternius, Poly Haven, OpenGameArt) with `CREDITS.md`; `godot/scenes/`
+  holds the modular scenes (buildings, props, landmarks, terrain, village) that `main.tscn`
+  instances. `godot/dev/build_scenes.gd` rebuilds them from the assets
+  (`godot --headless --import && godot --headless -s res://dev/build_scenes.gd`, run in `godot/`
+  after `cargo build -p gd_bridge`).
 - `tools/check.sh` - sim tests, bridge build, headless Godot smoke and fight tests.
+- `tools/playthrough.sh` - scripted playthrough: walk past the bandit, beat him, and lose to him.
+- `tools/gate.sh` - the Linux merge gate: all of the above plus fmt, clippy and rendered stills
+  (`artifacts/vistas/`: `main.png`, `village_square.png`, `stone_bridge.png`, `overlook.png`).
 - `docs/plan.md` - stages and the current Stage 1 scope.
 
 ## Requirements
@@ -27,6 +35,8 @@ world, quests, professions and progression are in `docs/design/`.
 
 ```sh
 tools/check.sh
+tools/playthrough.sh             # headless, a few seconds; run check.sh first
+tools/playthrough.sh some/dir    # Linux with Xvfb: real mouse clicks, and a still of each take
 ```
 
 After changing a number in `rust/sim/data/attacks.ron` or the bandit's behaviour, see what it does to

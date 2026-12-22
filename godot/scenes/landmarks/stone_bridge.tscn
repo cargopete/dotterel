@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/landmarks/stone_bridge.res" id="1_pm027"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_x8f6h"]
+size = Vector3(3.6, 0.4, 14.6)
+
+[node name="StoneBridge" type="Node3D" unique_id=502266171]
+
+[node name="Module0" type="MeshInstance3D" parent="." unique_id=694487773]
+transform = Transform3D(1.22, 0, 0, 0, 1.35, 0, 0, 0, 1.75, 0, -2.565, -7.266)
+mesh = ExtResource("1_pm027")
+
+[node name="Module1" type="MeshInstance3D" parent="." unique_id=988423774]
+transform = Transform3D(1.22, 0, 0, 0, 1.35, 0, 0, 0, 1.75, 0, -2.565, -2.422)
+mesh = ExtResource("1_pm027")
+
+[node name="Module2" type="MeshInstance3D" parent="." unique_id=1626128132]
+transform = Transform3D(1.22, 0, 0, 0, 1.35, 0, 0, 0, 1.75, 0, -2.565, 2.422)
+mesh = ExtResource("1_pm027")
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=1272533279]
+
+[node name="@CollisionShape3D@125" type="CollisionShape3D" parent="Collider" unique_id=1208785303]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
+shape = SubResource("BoxShape3D_x8f6h")

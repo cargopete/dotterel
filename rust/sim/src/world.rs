@@ -18,6 +18,9 @@ pub const FIRE_RANGE: f32 = 4.0;
 const FIRE_HOURS: u64 = 8;
 const FIRE_WOOD: u32 = 2;
 pub const WEAPON_MAX: f32 = 100.0;
+const DEFEAT_BURNS_HEALTH: f32 = 0.25;
+/// However often you lose without sleeping, this much of your health stays usable.
+const DEFEAT_BURN_LIMIT: f32 = 0.75;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActorKind {
@@ -278,7 +281,8 @@ impl Sim {
         true
     }
 
-    /// Robbed of the pouch, pack left where you fell, a quarter of health burnt, six hours gone.
+    /// Robbed of the pouch, pack left where you fell, a quarter of health burnt (up to
+    /// `DEFEAT_BURN_LIMIT`), six hours gone.
     pub fn defeat(&mut self) {
         let at = self.player_position();
         self.pass_time(6 * HOUR);
@@ -286,7 +290,8 @@ impl Sim {
         self.inventory.drop_pack(at);
         if let Some(p) = self.player_mut() {
             let h = &mut p.vitals.health;
-            h.burn(h.max * 0.25);
+            let room = h.max * DEFEAT_BURN_LIMIT - h.burnt;
+            h.burn((h.max * DEFEAT_BURNS_HEALTH).min(room.max(0.0)));
             h.current = h.cap() * 0.5;
             p.vitals.stamina.fill();
             p.stability = Stability::default();
@@ -495,5 +500,18 @@ mod tests {
         assert_eq!(sim.inventory.dropped_at(), Some([3.0, 0.0, 4.0]));
         let h = sim.actor(p).unwrap().vitals.health;
         assert_eq!((h.burnt, h.current), (25.0, 37.5));
+    }
+
+    #[test]
+    fn repeated_defeats_leave_the_player_alive_and_hittable() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        for n in 1..=10 {
+            assert!(sim.apply_hit(p, 999.0, 0.0).unwrap().dead);
+            sim.defeat();
+            let v = &sim.actor(p).unwrap().vitals;
+            assert!(v.alive(), "defeat {n}: {:?}", v.health);
+        }
+        assert_eq!(sim.actor(p).unwrap().vitals.health.burnt, 75.0);
     }
 }

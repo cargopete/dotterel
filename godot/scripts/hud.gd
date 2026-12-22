@@ -4,7 +4,7 @@ extends CanvasLayer
 const HELP := """WASD move   Shift sprint   Space dodge
 LMB swing   RMB guard; raise it when he lights up to parry
 E pick up   1 eat   2 drink   C fire   G drop pack   R rest
-F5 save   F9 load   F1 hide this   Esc release mouse"""
+F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
 const TARGET_RANGE := 16.0
 
 var sim: SimWorld
