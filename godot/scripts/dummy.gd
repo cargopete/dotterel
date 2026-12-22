@@ -13,7 +13,8 @@ var _mat: StandardMaterial3D
 
 
 func _ready() -> void:
-	collision_layer = 1 | 2
+	collision_layer = 2
+	add_to_group("foes")
 	var col := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.4

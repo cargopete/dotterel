@@ -1,5 +1,6 @@
 //! Game rules with no engine dependency. Godot only ever sees this through `gd_bridge`.
 
+pub mod attacks;
 pub mod clock;
 pub mod combat;
 pub mod inventory;

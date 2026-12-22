@@ -102,6 +102,7 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
 mod tests {
     use super::*;
     use crate::ActorKind;
+    use crate::attacks::AttackId;
     use crate::inventory::ItemId;
 
     #[test]
@@ -110,7 +111,7 @@ mod tests {
         let p = sim.spawn(ActorKind::Player);
         let d = sim.spawn(ActorKind::Dummy);
         sim.spend_stamina(p, 40.0);
-        sim.player_strike(d, 20.0, 30.0);
+        sim.strike(p, AttackId::PlayerSwing, d, None);
         sim.actor_mut(p).unwrap().position = [1.5, 2.0, -3.25];
         sim.build_fire();
         sim.pick_up(3, ItemId::Firewood);
