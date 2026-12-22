@@ -28,6 +28,17 @@ world, quests, professions and progression are in `docs/design/`.
 tools/check.sh
 ```
 
+## Stage 1 review run
+
+```sh
+tools/playthrough.sh               # needs xvfb-run; vistas land in artifacts/vistas/playthrough/
+tools/playthrough.sh --no-vistas   # headless, walking checks only
+```
+
+A `scripted` run: spawn, walk a village loop and the nearby hills, find the bandit, and print a
+PASS/FAIL summary, exiting non-zero on failure. The bandit fight is stubbed (`SKIP`) until #4,
+and jumping is skipped until a `jump` input action exists. It is not part of the merge gate.
+
 ## Running
 
 ```sh
