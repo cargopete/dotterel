@@ -40,3 +40,4 @@ check clippy cargo clippy --workspace --all-targets -- -D warnings
 check bridge cargo build -p gd_bridge
 check smoke tools/check.sh --smoke-only
 check vista vista
+check playthrough tools/playthrough.sh artifacts/vistas

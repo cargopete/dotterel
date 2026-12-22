@@ -36,6 +36,7 @@ var _dodge_dir := Vector3.ZERO
 var _dodge_iframes := true
 var _dodge_speed := DODGE_SPEED
 var _stun_t := 0.0
+var _fall: Tween
 
 
 func _ready() -> void:
@@ -135,10 +136,10 @@ func receive_hit(damage: float, impact: float) -> String:
 			_interrupt(0.45)
 		"knockdown":
 			_interrupt(1.3)
-			var tw := create_tween()
-			tw.tween_property(_visual, "rotation:x", 1.3, 0.2)
-			tw.tween_interval(0.8)
-			tw.tween_property(_visual, "rotation:x", 0.0, 0.3)
+			_fall = create_tween()
+			_fall.tween_property(_visual, "rotation:x", 1.3, 0.2)
+			_fall.tween_interval(0.8)
+			_fall.tween_property(_visual, "rotation:x", 0.0, 0.3)
 	if result.ends_with("+dead"):
 		defeated.emit()
 	return result
@@ -148,6 +149,8 @@ func recover() -> void:
 	_interrupt(0.0)
 	_stun_t = 0.0
 	_dodge_t = -1.0
+	if _fall:
+		_fall.kill()
 	_visual.rotation.x = 0.0
 	velocity = Vector3.ZERO
 

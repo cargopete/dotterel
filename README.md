@@ -15,6 +15,8 @@ world, quests, professions and progression are in `docs/design/`.
 - `godot/` - the Godot 4.7 project: `main.tscn`, scripts for the player, bandit, terrain, HUD and
   rest menu, and the headless smoke test in `tests/smoke.gd`.
 - `tools/check.sh` - sim tests, bridge build, headless Godot smoke test.
+- `tools/playthrough.sh` - scripted playthrough: walk past the bandit, beat him, and lose to him.
+- `tools/gate.sh` - the Linux merge gate: all of the above plus fmt, clippy and rendered stills.
 - `docs/plan.md` - stages and the current Stage 1 scope.
 
 ## Requirements
@@ -26,6 +28,8 @@ world, quests, professions and progression are in `docs/design/`.
 
 ```sh
 tools/check.sh
+tools/playthrough.sh             # headless, a few seconds; run check.sh first
+tools/playthrough.sh some/dir    # Linux with Xvfb: real mouse clicks, and a still of each take
 ```
 
 ## Running
