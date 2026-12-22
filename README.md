@@ -28,6 +28,10 @@ world, quests, professions and progression are in `docs/design/`.
 tools/check.sh
 ```
 
+Its last step, `godot/tests/playthrough.gd`, plays two scripted takes from the spawn: one walks past
+the bandit, the other fights it. `tools/gate.sh` plays them again on Linux and saves a PNG per beat
+as `artifacts/vistas/scripted_*.png`.
+
 ## Running
 
 ```sh

@@ -98,5 +98,13 @@ func _run() -> void:
 	_check(sim.save_string() == saved, "load restores the sim exactly")
 	_check(player.global_position.distance_to(before) < 0.001, "load restores the player position")
 
+	# The bandit is spawned again on load, and must not carry off a player at the world origin.
+	player.recover()
+	player.global_position = Vector3.ZERO
+	await _frames(10)
+	_check(main.save_game(path) and main.load_game(path), "save and load at the spawn")
+	await _frames(10)
+	_check(player.global_position.length() < 0.1, "loading at the spawn leaves the player there: %s" % player.global_position)
+
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)

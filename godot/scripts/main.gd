@@ -160,8 +160,10 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	b.target = player
 	b.home = at
 	b.set_meta("ambush", ambush)
+	# Placed before it enters the tree: a body that appears at the origin and then moves drags along
+	# a player standing there.
+	b.position = at
 	add_child(b)
-	b.global_position = at
 	bandits.append(b)
 	return b
 
@@ -296,7 +298,7 @@ func _fire_mesh() -> Node3D:
 func _bind_inputs() -> void:
 	var keys := {
 		"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D,
-		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "save": KEY_F5, "load": KEY_F9,
+		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "jump": KEY_F, "save": KEY_F5, "load": KEY_F9,
 		"interact": KEY_E, "eat": KEY_1, "drink": KEY_2, "build_fire": KEY_C,
 		"drop_pack": KEY_G, "rest": KEY_R,
 	}

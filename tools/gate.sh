@@ -10,6 +10,23 @@ if [[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ]]; then
     export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 fi
 
+# The two takes again, this time drawn, with a PNG per beat for review.
+playthrough() {
+    local dir="$PWD/artifacts/vistas" beat png colors
+    mkdir -p "$dir" || return 1
+    rm -f "$dir"/scripted_*.png || return 1
+    LIBGL_ALWAYS_SOFTWARE=1 timeout 300s xvfb-run -a -s "-screen 0 1600x900x24" godot --path godot \
+        --rendering-method gl_compatibility --resolution 1600x900 --fixed-fps 60 \
+        -s res://tests/playthrough.gd -- "$dir" || return 1
+    for beat in pass_jump pass_end fight_jump fight_swing fight_end; do
+        png="$dir/scripted_$beat.png"
+        [[ -s "$png" ]] || return 1
+        colors=$(identify -format '%k' "png:$png") || return 1
+        echo "$png ($colors colors)"
+        (( colors > 1 )) || return 1
+    done
+}
+
 check() {
     local name=$1
     shift
@@ -40,3 +57,4 @@ check clippy cargo clippy --workspace --all-targets -- -D warnings
 check bridge cargo build -p gd_bridge
 check smoke tools/check.sh --smoke-only
 check vista vista
+check playthrough playthrough
