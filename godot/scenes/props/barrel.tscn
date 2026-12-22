@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/props/Barrel.res" id="1_i1o76"]
+
+[node name="Barrel" type="Node3D" unique_id=1147539340]
+
+[node name="Model" type="MeshInstance3D" parent="." unique_id=341924013]
+transform = Transform3D(1.1563783, 0, 0, 0, 0, -1.1563783, 0, 1.1563783, 0, -3.4462758e-08, 0.4709059, 0)
+mesh = ExtResource("1_i1o76")

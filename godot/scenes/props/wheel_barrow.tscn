@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/props/WheelBarrow.res" id="1_nkv8w"]
+
+[node name="WheelBarrow" type="Node3D" unique_id=1185971283]
+
+[node name="Model" type="MeshInstance3D" parent="." unique_id=1510729403]
+transform = Transform3D(1.6886346, 0, 0, 0, 1.6886346, 0, 0, 0, 1.6886346, 0, 0.35, -1.0585146)
+mesh = ExtResource("1_nkv8w")

@@ -43,6 +43,32 @@ func _run() -> void:
 		var got = hit.get("position", null)
 		_check(got != null and absf(got.y - w.y) < 0.02, "collider matches mesh at %s: mesh %.3f, collider %s" % [v, w.y, got])
 
+	# Hollin Bridge: the player starts on the village square, the river is carved to the south,
+	# the bridge deck and the houses are solid, and the ground under the lanes is level.
+	_check(Vector2(player.global_position.x, player.global_position.z).length() < 4.0, "player spawns on the village square")
+	var bridge_z := Terrain.river_z(0.0)
+	var bed := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(8, 50, bridge_z), Vector3(8, -50, bridge_z), 1))
+	_check(not bed.is_empty() and bed.position.y < Terrain.WATER_Y - 0.5, "river channel is carved below the waterline: %s" % [bed.get("position", null)])
+	var deck := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 50, bridge_z), Vector3(0, -50, bridge_z), 1))
+	_check(not deck.is_empty() and absf(deck.position.y) < 0.15, "bridge deck is solid at street level: %s" % [deck.get("position", null)])
+	var house := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-7, 50, -13), Vector3(-7, -50, -13), 1))
+	_check(not house.is_empty() and house.position.y > 5.0, "houses have colliders: %s" % [house.get("position", null)])
+	var lane := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 50, 8), Vector3(0, -50, 8), 1))
+	_check(not lane.is_empty() and absf(lane.position.y) < 0.05, "the lane to the bridge is level")
+	# Walk onto the bridge: the player crosses the deck without falling into the river.
+	player.global_position = Vector3(0, 0.3, bridge_z - 12.0)
+	Input.action_press("move_back")
+	for i in 600:
+		await physics_frame
+		if player.global_position.z > bridge_z + 10.0:
+			break
+	Input.action_release("move_back")
+	_check(player.global_position.z > bridge_z + 9.0 and player.global_position.y > -0.2, "player walks over the bridge to the far bank (z=%.1f, y=%.2f)" % [player.global_position.z, player.global_position.y])
+	player.velocity = Vector3.ZERO
+	player.global_position = Vector3(0, 0.5, 0)
+	player._visual.rotation.y = 0.0  # face the dummy again
+	await _frames(30)
+
 	var results: Array[String] = []
 	player.struck.connect(func(_t, r): results.append(r))
 	for i in 4:
