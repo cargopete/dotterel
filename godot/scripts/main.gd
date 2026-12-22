@@ -13,6 +13,7 @@ var player: Player
 var dummy: Dummy
 var hud: Hud
 var rest_menu: RestMenu
+var sound: Soundscape
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
 
@@ -35,12 +36,17 @@ func _ready() -> void:
 	terrain = Terrain.new()
 	add_child(terrain)
 
+	sound = Soundscape.new()
+	sound.sim = sim
+	add_child(sound)
+
 	player = Player.new()
 	player.sim = sim
 	player.actor_id = sim.spawn("player")
 	add_child(player)
 	player.global_position = _spawn_point
 	player.defeated.connect(_on_defeated)
+	sound.follow_player(player)
 
 	dummy = Dummy.new()
 	dummy.sim = sim
@@ -106,13 +112,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("build_fire"):
 		hud.flash("You build a fire." if sim.build_fire() else "A fire takes two firewood, within reach.")
 	elif event.is_action_pressed("drop_pack"):
-		hud.flash("You drop the pack." if sim.drop_pack() else "No pack on your back.")
+		var dropped := sim.drop_pack()
+		if dropped:
+			sound.cue("pack", player.global_position)
+		hud.flash("You drop the pack." if dropped else "No pack on your back.")
+	elif event.is_action_pressed("mute"):
+		hud.flash("Sound off." if sound.toggle_mute() else "Sound on.")
 	elif event.is_action_pressed("rest"):
 		open_rest()
 
 
 func interact() -> void:
 	if sim.pick_up_pack():
+		sound.cue("pack", player.global_position)
 		hud.flash("You shoulder the pack.")
 		return
 	for i in pickups.size():
@@ -121,6 +133,7 @@ func interact() -> void:
 			continue
 		if sim.pick_up(i, "firewood"):
 			node.hide()
+			sound.cue("pickup", node.global_position)
 			hud.flash("Firewood.")
 		else:
 			hud.flash("No room for it.")
@@ -163,6 +176,7 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	add_child(b)
 	b.global_position = at
 	bandits.append(b)
+	sound.follow_bandit(b)
 	return b
 
 
@@ -221,6 +235,7 @@ func _sync_world() -> void:
 			var f := _fire_mesh()
 			add_child(f)
 			f.global_position = at
+			sound.attach_loop("fire", f)
 			_fire_nodes.append(f)
 	var dropped := sim.dropped_pack()
 	_pack_node.visible = dropped.size() > 0
@@ -298,7 +313,7 @@ func _bind_inputs() -> void:
 		"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D,
 		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "save": KEY_F5, "load": KEY_F9,
 		"interact": KEY_E, "eat": KEY_1, "drink": KEY_2, "build_fire": KEY_C,
-		"drop_pack": KEY_G, "rest": KEY_R,
+		"drop_pack": KEY_G, "rest": KEY_R, "mute": KEY_M,
 	}
 	for action: String in keys:
 		if InputMap.has_action(action):
