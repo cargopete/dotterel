@@ -13,6 +13,7 @@ var player: Player
 var dummy: Dummy
 var hud: Hud
 var rest_menu: RestMenu
+var sound: Soundscape
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
 
@@ -21,8 +22,11 @@ var _pack_node: Node3D
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
 var _sun: DirectionalLight3D
-var _sky_mat: ProceduralSkyMaterial
+var _sky_mat: PanoramaSkyMaterial
 var _env: Environment
+
+## Set to an hour (0-24) to light the world for that time instead of the sim clock, for vistas.
+var lighting_hour_override := -1.0
 
 
 func _ready() -> void:
@@ -30,10 +34,14 @@ func _ready() -> void:
 	sim = SimWorld.new()
 	sim.name = "SimWorld"
 	add_child(sim)
-	_build_environment()
+	_env = ($WorldEnvironment as WorldEnvironment).environment
+	_sky_mat = _env.sky.sky_material
+	_sun = $Sun
+	terrain = $Terrain
 
-	terrain = Terrain.new()
-	add_child(terrain)
+	sound = Soundscape.new()
+	sound.sim = sim
+	add_child(sound)
 
 	player = Player.new()
 	player.sim = sim
@@ -41,6 +49,7 @@ func _ready() -> void:
 	add_child(player)
 	player.global_position = _spawn_point
 	player.defeated.connect(_on_defeated)
+	sound.follow_player(player)
 
 	dummy = Dummy.new()
 	dummy.sim = sim
@@ -68,14 +77,17 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	# Sun up at 06:00, down at 18:00.
-	var angle := (sim.hour_of_day() - 6.0) / 12.0 * PI
-	var daylight := clampf(sin(angle), 0.0, 1.0)
+	# Sun up at 06:00, down at 18:00. Low sun is warm; the light only fades close to the horizon.
+	var hour := sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override
+	var angle := (hour - 6.0) / 12.0 * PI
+	var daylight := clampf(sin(angle) * 2.5, 0.0, 1.0)
+	var warmth := 1.0 - clampf(sin(angle) * 1.8, 0.0, 1.0)
 	_sun.rotation = Vector3(-clampf(angle, 0.05, PI - 0.05), -0.6, 0)
-	_sun.light_energy = 1.1 * daylight
+	_sun.light_energy = 1.5 * daylight
+	_sun.light_color = Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.72, 0.45), warmth)
 	_sky_mat.energy_multiplier = 0.06 + 0.94 * daylight
 	_env.ambient_light_energy = 0.12 + 0.88 * daylight
-	_env.fog_light_color = Color(0.05, 0.06, 0.09).lerp(Color(0.62, 0.62, 0.58), daylight)
+	_env.fog_light_color = Color(0.05, 0.06, 0.09).lerp(Color(0.88, 0.76, 0.64).lerp(Color(0.72, 0.78, 0.82), 1.0 - warmth), daylight)
 
 
 func _physics_process(_delta: float) -> void:
@@ -106,13 +118,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("build_fire"):
 		hud.flash("You build a fire." if sim.build_fire() else "A fire takes two firewood, within reach.")
 	elif event.is_action_pressed("drop_pack"):
-		hud.flash("You drop the pack." if sim.drop_pack() else "No pack on your back.")
+		var dropped := sim.drop_pack()
+		if dropped:
+			sound.cue("pack", player.global_position)
+		hud.flash("You drop the pack." if dropped else "No pack on your back.")
+	elif event.is_action_pressed("mute"):
+		hud.flash("Sound off." if sound.toggle_mute() else "Sound on.")
 	elif event.is_action_pressed("rest"):
 		open_rest()
 
 
 func interact() -> void:
 	if sim.pick_up_pack():
+		sound.cue("pack", player.global_position)
 		hud.flash("You shoulder the pack.")
 		return
 	for i in pickups.size():
@@ -121,6 +139,7 @@ func interact() -> void:
 			continue
 		if sim.pick_up(i, "firewood"):
 			node.hide()
+			sound.cue("pickup", node.global_position)
 			hud.flash("Firewood.")
 		else:
 			hud.flash("No room for it.")
@@ -165,6 +184,7 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	b.position = at
 	add_child(b)
 	bandits.append(b)
+	sound.follow_bandit(b)
 	return b
 
 
@@ -223,6 +243,7 @@ func _sync_world() -> void:
 			var f := _fire_mesh()
 			add_child(f)
 			f.global_position = at
+			sound.attach_loop("fire", f)
 			_fire_nodes.append(f)
 	var dropped := sim.dropped_pack()
 	_pack_node.visible = dropped.size() > 0
@@ -243,6 +264,11 @@ func _place_pickups() -> void:
 		var angle := rng.randf() * TAU
 		var r := rng.randf_range(5.0, 40.0)
 		var at := Vector3(cos(angle) * r, 0, sin(angle) * r)
+		# Not in the river or inside a house; draw again.
+		while terrain.height_at(at.x, at.z) < -0.3 or VillageLayout.footprint_distance(at.x, at.z) < 1.0:
+			angle = rng.randf() * TAU
+			r = rng.randf_range(5.0, 40.0)
+			at = Vector3(cos(angle) * r, 0, sin(angle) * r)
 		var node := MeshInstance3D.new()
 		var m := CylinderMesh.new()
 		m.top_radius = 0.08
@@ -300,7 +326,7 @@ func _bind_inputs() -> void:
 		"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D,
 		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "jump": KEY_F, "save": KEY_F5, "load": KEY_F9,
 		"interact": KEY_E, "eat": KEY_1, "drink": KEY_2, "build_fire": KEY_C,
-		"drop_pack": KEY_G, "rest": KEY_R,
+		"drop_pack": KEY_G, "rest": KEY_R, "mute": KEY_M,
 	}
 	for action: String in keys:
 		if InputMap.has_action(action):
@@ -314,32 +340,3 @@ func _bind_inputs() -> void:
 		var click := InputEventMouseButton.new()
 		click.button_index = MOUSE_BUTTON_LEFT
 		InputMap.action_add_event("attack", click)
-
-
-func _build_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	_sky_mat = sky_mat
-	sky_mat.sky_top_color = Color(0.32, 0.42, 0.55)
-	sky_mat.sky_horizon_color = Color(0.68, 0.66, 0.6)
-	sky_mat.ground_horizon_color = Color(0.5, 0.48, 0.42)
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	var env := Environment.new()
-	_env = env
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.62, 0.62, 0.58)
-	env.fog_density = 0.012
-	var world_env := WorldEnvironment.new()
-	world_env.environment = env
-	add_child(world_env)
-
-	var sun := DirectionalLight3D.new()
-	_sun = sun
-	sun.light_energy = 1.1
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 150.0
-	add_child(sun)

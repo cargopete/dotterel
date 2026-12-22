@@ -14,7 +14,16 @@ world, quests, professions and progression are in `docs/design/`.
 - `rust/gd_bridge` - gdext (`godot` 0.5.6, `api-4-7`) bridge exposing `SimWorld` to GDScript.
 - `godot/` - the Godot 4.7 project: `main.tscn`, scripts for the player, bandit, terrain, HUD and
   rest menu, and the headless smoke test in `tests/smoke.gd`.
+- `godot/assets/` - CC0 art (Quaternius, Poly Haven, OpenGameArt) with `CREDITS.md`; `godot/scenes/`
+  holds the modular scenes (buildings, props, landmarks, terrain, village) that `main.tscn`
+  instances. `godot/dev/build_scenes.gd` rebuilds them from the assets
+  (`godot --headless --import && godot --headless -s res://dev/build_scenes.gd`, run in `godot/`
+  after `cargo build -p gd_bridge`).
+- `tools/gate.sh` - the merge gate: fmt, tests, clippy, bridge build, smoke test and the vista PNGs
+  (`artifacts/vistas/`: `main.png`, `village_square.png`, `stone_bridge.png`, `overlook.png`).
 - `tools/check.sh` - sim tests, bridge build, headless Godot smoke test.
+- `tools/playthrough.sh` - scripted playthrough: walk past the bandit, beat him, and lose to him.
+- `tools/gate.sh` - the Linux merge gate: all of the above plus fmt, clippy and rendered stills.
 - `docs/plan.md` - stages and the current Stage 1 scope.
 
 ## Requirements
@@ -26,11 +35,9 @@ world, quests, professions and progression are in `docs/design/`.
 
 ```sh
 tools/check.sh
+tools/playthrough.sh             # headless, a few seconds; run check.sh first
+tools/playthrough.sh some/dir    # Linux with Xvfb: real mouse clicks, and a still of each take
 ```
-
-Its last step, `godot/tests/playthrough.gd`, plays two scripted takes from the spawn: one walks past
-the bandit, the other fights it. `tools/gate.sh` plays them again on Linux and saves a PNG per beat
-as `artifacts/vistas/scripted_*.png`.
 
 ## Running
 

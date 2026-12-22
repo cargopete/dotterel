@@ -2,6 +2,7 @@ class_name Bandit
 extends CharacterBody3D
 
 signal died
+signal state_changed(state: State)
 
 const SPEED := 3.4
 const AGGRO_RANGE := 16.0
@@ -14,7 +15,7 @@ const DAMAGE := 14.0
 const IMPACT := 35.0
 const FLEE_BELOW := 0.2
 const GRAVITY := 20.0
-const BASE_COLOUR := Color(0.45, 0.18, 0.14)
+const BASE_COLOUR := Color(1.0, 1.0, 1.0)
 const WARN_COLOUR := Color(1.0, 0.55, 0.1)
 
 enum State { IDLE, CHASE, WINDUP, STRIKE, RECOVER, STAGGERED, DOWN, FLEE, DEAD }
@@ -44,22 +45,14 @@ func _ready() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	_mat = StandardMaterial3D.new()
+	var model: Node3D = load("res://scenes/characters/rogue.tscn").instantiate()
+	_visual.add_child(model)
+	# A material of its own, so the warning and hit flashes tint this bandit only.
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	_mat = (meshes[0] as MeshInstance3D).mesh.surface_get_material(0).duplicate()
+	for mi: MeshInstance3D in meshes:
+		mi.material_override = _mat
 	_mat.albedo_color = BASE_COLOUR
-	var body := MeshInstance3D.new()
-	var m := CapsuleMesh.new()
-	m.radius = 0.38
-	m.height = 1.8
-	body.mesh = m
-	body.position.y = 0.9
-	body.material_override = _mat
-	_visual.add_child(body)
-	var club := MeshInstance3D.new()
-	var cb := BoxMesh.new()
-	cb.size = Vector3(0.1, 0.1, 0.9)
-	club.mesh = cb
-	club.position = Vector3(0.4, 1.1, -0.45)
-	_visual.add_child(club)
 
 
 func _physics_process(delta: float) -> void:
@@ -129,6 +122,7 @@ func _physics_process(delta: float) -> void:
 func _enter(next: State) -> void:
 	state = next
 	_t = 0.0
+	state_changed.emit(next)
 
 
 func _move(dir: Vector3, speed: float) -> void:

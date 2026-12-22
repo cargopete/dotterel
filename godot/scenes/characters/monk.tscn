@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/monk_body.res" id="1_hgnqc"]
+
+[node name="Monk" type="Node3D" unique_id=1428911781]
+
+[node name="Model" type="Node3D" parent="." unique_id=631709268]
+transform = Transform3D(-0.61997306, 0, -5.4199766e-08, 0, 0.61997306, 0, 5.4199766e-08, 0, -0.61997306, 0, 0, 0)
+
+[node name="Body" type="MeshInstance3D" parent="Model" unique_id=135711049]
+mesh = ExtResource("1_hgnqc")

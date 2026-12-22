@@ -10,23 +10,6 @@ if [[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ]]; then
     export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 fi
 
-# The two takes again, this time drawn, with a PNG per beat for review.
-playthrough() {
-    local dir="$PWD/artifacts/vistas" beat png colors
-    mkdir -p "$dir" || return 1
-    rm -f "$dir"/scripted_*.png || return 1
-    LIBGL_ALWAYS_SOFTWARE=1 timeout 300s xvfb-run -a -s "-screen 0 1600x900x24" godot --path godot \
-        --rendering-method gl_compatibility --resolution 1600x900 --fixed-fps 60 \
-        -s res://tests/playthrough.gd -- "$dir" || return 1
-    for beat in pass_jump pass_end fight_jump fight_swing fight_end; do
-        png="$dir/scripted_$beat.png"
-        [[ -s "$png" ]] || return 1
-        colors=$(identify -format '%k' "png:$png") || return 1
-        echo "$png ($colors colors)"
-        (( colors > 1 )) || return 1
-    done
-}
-
 check() {
     local name=$1
     shift
@@ -38,17 +21,35 @@ check() {
     fi
 }
 
-vista() {
-    local png="$PWD/artifacts/vistas/main.png" colors
-    mkdir -p "$(dirname "$png")" || return 1
-    # Invalidate any previous capture before starting Godot.
-    : > "$png" || return 1
-    LIBGL_ALWAYS_SOFTWARE=1 timeout 120s xvfb-run -a godot --path godot \
-        --rendering-method gl_compatibility -s res://tests/screenshot.gd -- "$png" || return 1
-    [[ -s "$png" ]] || return 1
+# Every PNG below must be non-empty with more than one colour. xvfb gets a 1600x900 screen so the
+# window is not clamped.
+# At 30 simulated fps the eight attack frames land mid-swing even on slow llvmpipe runners.
+capture() {
+    local out=$1 timeout=$2 script=$3
+    shift 3
+    LIBGL_ALWAYS_SOFTWARE=1 timeout "$timeout" xvfb-run -a -s "-screen 0 1600x900x24" godot --path godot \
+        --rendering-method gl_compatibility --resolution 1600x900 --fixed-fps 30 -s "$script" -- "$out" "$@" || return 1
+}
+
+verify_png() {
+    local png=$1 colors
+    [[ -s "$png" ]] || { echo "missing $png" >&2; return 1; }
     colors=$(identify -format '%k' "png:$png") || return 1
     echo "$png ($colors colors)"
     (( colors > 1 ))
+}
+
+vista() {
+    local dir="$PWD/artifacts/vistas" png
+    mkdir -p "$dir" || return 1
+    # Invalidate any previous captures before starting Godot.
+    rm -f "$dir"/*.png || return 1
+    capture "$dir/main.png" 180s res://tests/screenshot.gd || return 1
+    verify_png "$dir/main.png" || return 1
+    capture "$dir" 300s res://tests/vistas.gd || return 1
+    for png in village_square stone_bridge overlook; do
+        verify_png "$dir/$png.png" || return 1
+    done
 }
 
 check formatting cargo fmt --all --check
@@ -57,4 +58,4 @@ check clippy cargo clippy --workspace --all-targets -- -D warnings
 check bridge cargo build -p gd_bridge
 check smoke tools/check.sh --smoke-only
 check vista vista
-check playthrough playthrough
+check playthrough tools/playthrough.sh artifacts/vistas

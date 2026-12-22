@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/props/Bench.res" id="1_mg14d"]
+
+[node name="Bench" type="Node3D" unique_id=572414897]
+
+[node name="Model" type="MeshInstance3D" parent="." unique_id=649327096]
+transform = Transform3D(0.76504505, 0, 0, 0, 0, -0.76504505, 0, 0.76504505, 0, 0, 0.42587802, 0.00023228761)
+mesh = ExtResource("1_mg14d")

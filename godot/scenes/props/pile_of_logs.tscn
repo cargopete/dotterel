@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/props/PileOfLogs.res" id="1_2ilc0"]
+
+[node name="PileOfLogs" type="Node3D" unique_id=1592433657]
+
+[node name="Model" type="MeshInstance3D" parent="." unique_id=789689657]
+transform = Transform3D(1.0260717, 0, 0, 0, 0, -1.0260717, 0, 1.0260717, 0, -4.8341722, -1.2025577, -0.78406924)
+mesh = ExtResource("1_2ilc0")

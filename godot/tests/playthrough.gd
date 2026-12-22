@@ -1,30 +1,29 @@
 extends SceneTree
-## Two takes of the same scripted walk from the spawn, driven through the input actions. Both share
-## one opening (walk, sprint, jump) and then fork: one walks past the bandit, the other fights it.
-## Headless: godot --headless --fixed-fps 60 -s res://tests/playthrough.gd
-## Windowed, also saving a PNG per beat: godot --fixed-fps 60 -s res://tests/playthrough.gd -- /abs/out/dir
+## Scripted playthrough: three takes share one route out of the village and differ only in what the
+## player does about the bandit, so each has to end differently. Exits non-zero on any failure.
+## godot --headless --fixed-fps 60 -s res://tests/playthrough.gd [-- /abs/out/dir]
+## With an output directory it needs a display, and saves one `scripted` still per take.
 
-const HALF_WAY := Vector3(12, 0, -3)
-## Into the bandit's sight, then off down the lane.
-const WAY_PAST: Array[Vector3] = [Vector3(15, 0, -12), Vector3(15, 0, 1), Vector3(-20, 0, 1)]
-const SWING_RANGE := 1.8
-const FIGHT_LIMIT_S := 60.0
-## Game time. A script error would otherwise leave the tree running for ever.
-const RUN_LIMIT_S := 240.0
-
-var main: Node3D
-var player: Player
-var sim: SimWorld
-var bandit: Bandit
+const ROUTE: Array[Vector3] = [Vector3(2, 0, 0), Vector3(0, 0, -20)]
+const PAST_BANDIT := Vector3(-4, 0, -40)
+const SWING_RANGE := 1.6
+const DEFEATS := 5
+const LEG_FRAMES := 60 * 40
+const FIGHT_FRAMES := 60 * 60
+## `height_at` snaps to the nearest vertex, so allow for a slope before calling it a fall.
+const FALL_MARGIN := 1.5
 
 var _failures := 0
 var _out_dir := ""
+var _main: Node3D
+var _player: Player
+var _sim: SimWorld
+var _bandit: Bandit
+var _fell := false
+var _closest := INF
 
 
 func _initialize() -> void:
-	create_timer(RUN_LIMIT_S).timeout.connect(func():
-		printerr("FAIL  the playthrough did not finish")
-		quit(1))
 	_run.call_deferred()
 
 
@@ -32,193 +31,177 @@ func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		_out_dir = args[0]
-		# Software rendering is slow, so only the captured frames are drawn.
+		# Only the stills are worth drawing; software rendering every frame takes minutes.
 		RenderingServer.render_loop_enabled = false
-
-	var passed: Dictionary = await _take("pass", _walk_past)
-	var fought: Dictionary = await _take("fight", _fight)
-
-	# The floor contact settles to within a tenth of a millimetre, so positions get a tolerance.
-	var apart: float = passed.fork_at.distance_to(fought.fork_at)
-	_check(apart < 0.01 and passed.fork == fought.fork, "both takes are in the same state at the fork (%.4f m apart): %s" % [apart, passed.fork])
-	_check(passed.bandit_alive and passed.bandit_health == 60.0, "pass: the bandit is alive and unhurt")
-	_check(passed.arrived and passed.health == 100.0, "pass: the player gets by unhurt (health %.0f)" % passed.health)
-	_check(passed.noticed and passed.gave_up, "pass: the bandit gave chase, then gave up")
-	_check(passed.blade == 100.0, "pass: the blade was never used")
-	_check(not fought.bandit_alive, "fight: the bandit is dead")
-	_check(fought.player_alive, "fight: the player survives (health %.0f)" % fought.health)
-	_check(fought.blade == 100.0 - fought.hits and fought.hits >= 4, "fight: every hit wore the blade (%d hits, blade %.0f%%)" % [fought.hits, fought.blade])
-
+	for take: Callable in [_take_avoid, _take_fight, _take_defeat]:
+		await _begin()
+		await take.call()
+		_check(not _fell, "player stays on top of the terrain")
+		_stop()
+		_main.free()
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
 
 
-func _take(take: String, ending: Callable) -> Dictionary:
-	main = load("res://main.tscn").instantiate()
-	root.add_child(main)
-	player = main.player
-	sim = main.sim
-	bandit = main.bandits[0]
-	var seen := {"hits": 0, "noticed": false}
-	player.struck.connect(func(target, _result): seen.hits += int(target == bandit))
-	await _frames(60)
-	await _opening(take)
-	var state := [sim.clock_text(), bandit.state]
-	for v in sim.vitals(player.actor_id) + sim.vitals(bandit.actor_id):
-		state.append(snappedf(v, 0.1))
-	var result := {"fork": state, "fork_at": player.global_position}
-	result.arrived = await ending.call(take, seen)
-	_release_all()
-	result.merge(seen)
-	var id := bandit.actor_id if is_instance_valid(bandit) else -1
-	result.gave_up = is_instance_valid(bandit) and bandit.state == Bandit.State.IDLE
-	result.bandit_alive = sim.is_alive(id)
-	result.bandit_health = sim.vitals(id)[0] if result.bandit_alive else 0.0
-	result.player_alive = sim.is_alive(player.actor_id)
-	result.health = sim.vitals(player.actor_id)[0]
-	result.blade = sim.weapon_durability()
-	await _capture("%s_end" % take)
-	main.queue_free()
-	await _frames(2)
-	return result
+func _take_avoid() -> void:
+	print("take  avoid: walk past the bandit")
+	_check(await _follow(ROUTE), "leaves the village")
+	await _still("playthrough_avoid")
+	_check(await _follow([PAST_BANDIT]), "reaches the far side of the bandit")
+	_check(_closest > Bandit.AGGRO_RANGE, "keeps out of his sight (closest %.1f m)" % _closest)
+	_check(_bandit.state == Bandit.State.IDLE and _sim.is_alive(_bandit.actor_id), "bandit is alive and never noticed")
+	_check(_health(_player.actor_id) == 100.0, "player is unhurt")
+	_check(_sim.weapon_durability() == 100.0, "blade is unused")
 
 
-## Walk off the spawn, then sprint and jump on the way to the fork.
-func _opening(take: String) -> void:
-	var from := player.global_position
-	var walked := await _travel_x(false, 60)
-	var sprinted := await _travel_x(true, 60)
-	_check(walked > 3.0 and sprinted > walked * 1.3, "%s: sprinting covers more ground than walking (%.1f m, %.1f m in a second)" % [take, walked, sprinted])
-	Input.action_release("sprint")
-
-	var ground := player.global_position.y
-	var stamina := sim.vitals(player.actor_id)[3]
-	_press("jump")
-	var peak := ground
+func _take_fight() -> void:
+	print("take  fight: same road, then attack him")
+	_check(await _follow(ROUTE), "leaves the village")
+	var results: Array[String] = []
+	_player.struck.connect(func(_t, r): results.append(r))
+	var id := _bandit.actor_id
+	var stamina: float = _sim.vitals(_player.actor_id)[3]
 	var frames := 0
-	await _frames(2)
-	_check(not player.is_on_floor() and stamina - sim.vitals(player.actor_id)[3] > 7.0, "%s: the jump leaves the ground and costs stamina" % take)
-	_check(not player.start_jump() and not player.start_dodge(Vector3.RIGHT), "%s: no second jump or dodge in the air" % take)
-	while not player.is_on_floor() and frames < 120:
-		peak = maxf(peak, player.global_position.y)
+	while _sim.is_alive(id) and frames < FIGHT_FRAMES:
+		if _approach(_bandit.global_position, SWING_RANGE):
+			_swing()
+		await _step()
 		frames += 1
-		if frames == 18:
-			await _capture("%s_jump" % take)
-		await _frames(1)
-	_check(peak - ground > 0.8 and peak - ground < 1.4 and frames < 60, "%s: the jump peaks %.2f m up and lands after %d frames" % [take, peak - ground, frames])
-	await _walk_to(HALF_WAY, false, 10.0)
-	Input.action_release("move_forward")
-	await _frames(30)
-	_check(player.global_position.distance_to(from) > 8.0 and bandit.state == Bandit.State.IDLE, "%s: reaches the fork with the bandit still idle" % take)
+		if results.size() == 1 and not has_meta("shot"):
+			set_meta("shot", true)
+			await _still("playthrough_fight")
+	_stop()
+	_check(not _sim.is_alive(id) and _bandit.state == Bandit.State.DEAD, "bandit is defeated in %.1f s: %s" % [frames / 60.0, results])
+	_check(_sim.is_alive(_player.actor_id), "player survives (health %.0f)" % _health(_player.actor_id))
+	_check(_sim.weapon_durability() == 100.0 - results.size(), "every hit wears the blade (%.0f%%)" % _sim.weapon_durability())
+	_check(_sim.vitals(_player.actor_id)[3] < stamina, "swinging costs stamina")
+	for i in 60 * 5:
+		await _step()
+	_check(not is_instance_valid(_bandit), "his body is cleared away")
 
 
-func _travel_x(sprint: bool, frames: int) -> float:
-	var from := player.global_position
-	for i in frames:
-		_steer(HALF_WAY, sprint)
-		await _frames(1)
-	return player.global_position.distance_to(from)
+## Losing has to stay playable however often it happens, so lose several times without sleeping.
+func _take_defeat() -> void:
+	print("take  defeat: same road, then never fight back")
+	for n in range(1, DEFEATS + 1):
+		await _follow(ROUTE)
+		var hour := _sim.hour_of_day()
+		var fell_at := _player.global_position
+		var frames := 0
+		while frames < FIGHT_FRAMES:
+			_approach(_bandit.global_position, SWING_RANGE)
+			fell_at = _player.global_position
+			await _step()
+			frames += 1
+			# Waking up at the spawn point is the only thing that moves the player this far at once.
+			if _player.global_position.distance_to(fell_at) > 5.0:
+				break
+		_stop()
+		if not _check(frames < FIGHT_FRAMES, "defeat %d: bandit beats a passive player (%.1f s)" % [n, frames / 60.0]):
+			return
+		if n == 1:
+			_check(absf(fposmod(_sim.hour_of_day() - hour, 24.0) - 6.0) < 0.5, "six hours pass")
+			_check(_sim.dropped_pack().size() == 1 and _sim.dropped_pack()[0].distance_to(fell_at) < 1.0, "pack lies where the player fell")
+			await _still("playthrough_defeat")
+		for i in 12:
+			await _step()
+		_check(absf(_player._visual.rotation.x) < 0.01, "defeat %d: player wakes standing (tilt %.2f)" % [n, _player._visual.rotation.x])
+		if not _check(_sim.is_alive(_player.actor_id), "defeat %d: player wakes able to play on (health %.1f)" % [n, _health(_player.actor_id)]):
+			return
+	_check(_sim.is_alive(_bandit.actor_id), "bandit is still out there")
 
 
-func _walk_past(_take_name: String, seen: Dictionary) -> bool:
-	for at in WAY_PAST:
-		if not await _walk_to(at, true, 12.0, seen):
-			return false
-	_release_all()
-	for i in 600:
-		if bandit.state == Bandit.State.IDLE:
-			break
-		await _frames(1)
-	return true
-
-
-## Swing when the bandit is in reach and not winding up; step back out of its blow when it is.
-func _fight(take: String, seen: Dictionary) -> bool:
-	var captured := false
-	for i in int(FIGHT_LIMIT_S * 60.0):
-		if not is_instance_valid(bandit) or bandit.state == Bandit.State.DEAD:
-			return true
-		seen.noticed = seen.noticed or bandit.state != Bandit.State.IDLE
-		var to := bandit.global_position - player.global_position
-		to.y = 0.0
-		if bandit.state in [Bandit.State.WINDUP, Bandit.State.STRIKE] and to.length() < 3.0:
-			_steer(player.global_position - to, false)
-		elif to.length() > SWING_RANGE:
-			_steer(bandit.global_position, bandit.state == Bandit.State.FLEE)
-		else:
-			_steer(bandit.global_position, false)
-			if _facing(to) and player.start_attack():
-				Input.action_release("move_forward")
-				await _frames(16)
-				if not captured:
-					captured = true
-					await _capture("%s_swing" % take)
-				await _frames(20)
-		await _frames(1)
-	return false
-
-
-func _facing(to: Vector3) -> bool:
-	return (-player._visual.global_basis.z).dot(to.normalized()) > 0.9
-
-
-## Aim the camera at the target and hold forward, as a player with a mouse would.
-func _steer(target: Vector3, sprint: bool) -> void:
-	var to := target - player.global_position
-	player._yaw.rotation.y = atan2(-to.x, -to.z)
-	Input.action_press("move_forward")
-	if sprint:
-		Input.action_press("sprint")
-	else:
-		Input.action_release("sprint")
-
-
-func _walk_to(target: Vector3, sprint: bool, limit_s: float, seen := {}) -> bool:
-	for i in int(limit_s * 60.0):
-		var to := target - player.global_position
-		if Vector2(to.x, to.z).length() < 0.5:
-			return true
-		_steer(target, sprint)
-		if bandit.state == Bandit.State.CHASE:
-			seen.noticed = true
-		await _frames(1)
-	return false
-
-
-func _press(action: String) -> void:
-	for pressed: bool in [true, false]:
-		var ev := InputEventAction.new()
-		ev.action = action
-		ev.pressed = pressed
-		Input.parse_input_event(ev)
-
-
-func _release_all() -> void:
-	for action in ["move_forward", "sprint"]:
-		Input.action_release(action)
-
-
-func _frames(n: int) -> void:
-	for i in n:
+func _begin() -> void:
+	_main = load("res://main.tscn").instantiate()
+	root.add_child(_main)
+	_player = _main.player
+	_sim = _main.sim
+	_bandit = _main.bandits[0]
+	_fell = false
+	_closest = INF
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	for i in 60:
 		await physics_frame
 
 
-## The names say `scripted`, as docs/plan.md asks of every capture.
-func _capture(beat: String) -> void:
+func _step() -> void:
+	await physics_frame
+	var at := _player.global_position
+	if at.y < _main.terrain.height_at(at.x, at.z) - FALL_MARGIN:
+		_fell = true
+	if is_instance_valid(_bandit):
+		_closest = minf(_closest, at.distance_to(_bandit.global_position))
+
+
+func _follow(points: Array[Vector3]) -> bool:
+	for p in points:
+		var frames := 0
+		while not _approach(p, 0.5):
+			await _step()
+			frames += 1
+			if frames > LEG_FRAMES:
+				_stop()
+				return false
+	_stop()
+	return true
+
+
+## Turns the camera towards `to` and holds the forward key. True, with the key up, once in range.
+func _approach(to: Vector3, within: float) -> bool:
+	var d := to - _player.global_position
+	d.y = 0.0
+	if d.length() <= within:
+		_stop()
+		return true
+	_player._yaw.rotation.y = atan2(-d.x, -d.z)
+	Input.action_press("move_forward")
+	return false
+
+
+func _stop() -> void:
+	Input.action_release("move_forward")
+
+
+## A real click where the mouse can be captured. The headless display server cannot capture it.
+func _swing() -> void:
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_player.start_attack()
+		return
+	for pressed: bool in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = pressed
+		Input.parse_input_event(click)
+
+
+func _health(actor: int) -> float:
+	return _sim.vitals(actor)[0]
+
+
+func _still(name: String) -> void:
 	if _out_dir.is_empty():
 		return
 	RenderingServer.render_loop_enabled = true
-	for i in 2:
+	for i in 3:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	var path := "%s/scripted_%s.png" % [_out_dir, beat]
-	_check(root.get_viewport().get_texture().get_image().save_png(path) == OK, "saved %s" % path)
+	var image := root.get_viewport().get_texture().get_image()
 	RenderingServer.render_loop_enabled = false
+	_check(image.save_png("%s/%s.png" % [_out_dir, name]) == OK, "saves %s.png (scripted)" % name)
+	# A black world with the HUD on top still has thousands of colours, so look at how much is lit.
+	image.resize(64, 36, Image.INTERPOLATE_BILINEAR)
+	var lit := 0
+	for y in 36:
+		for x in 64:
+			if image.get_pixel(x, y).get_luminance() > 0.06:
+				lit += 1
+	_check(lit > 64 * 36 * 0.6, "%s.png shows a lit world (%.0f%%)" % [name, lit * 100.0 / (64 * 36)])
 
 
-func _check(ok: bool, what: String) -> void:
+func _check(ok: bool, what: String) -> bool:
 	if ok:
 		print("ok    ", what)
 	else:
 		_failures += 1
 		printerr("FAIL  ", what)
+	return ok

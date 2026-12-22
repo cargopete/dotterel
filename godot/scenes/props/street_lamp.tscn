@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/props/StreetLamp_Hanging.res" id="1_ubs05"]
+
+[node name="StreetLamp" type="Node3D" unique_id=592522391]
+
+[node name="Model" type="MeshInstance3D" parent="." unique_id=976782277]
+transform = Transform3D(0.30613405, 0, 0, 0, 0.30613405, 0, 0, 0, 0.30613405, 0.3491127, -0.034900036, -0.014823105)
+mesh = ExtResource("1_ubs05")
+
+[node name="LanternLight" type="OmniLight3D" parent="." unique_id=666124971]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.7, 0)
+light_color = Color(1, 0.66, 0.34, 1)
+light_energy = 2.4
+omni_range = 11.0
+omni_attenuation = 1.6

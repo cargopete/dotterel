@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cargo tests, the gdext build, then the headless Godot smoke test and scripted playthrough.
+# cargo tests, the gdext build, then the headless Godot smoke test.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Keep Godot's user:// data (saves written by the smoke test) inside the checkout, so the
@@ -14,6 +14,5 @@ cd godot
 # after a successful import, hence the tolerance and the check that follows.
 godot --headless --import >/dev/null 2>&1 || true
 grep -q '"Bandit"' .godot/global_script_class_cache.cfg || { echo "import failed"; exit 1; }
-report='^(ok|FAIL|ERROR|SCRIPT ERROR)|failure'
-godot --headless -s res://tests/smoke.gd 2>&1 | grep -E "$report"
-godot --headless --fixed-fps 60 -s res://tests/playthrough.gd 2>&1 | grep -E "$report"
+godot --headless -s res://tests/smoke.gd 2>&1 | grep -E '^(ok|FAIL|ERROR|SCRIPT ERROR)|failure'
+exit "${PIPESTATUS[0]}"
