@@ -9,6 +9,7 @@ use crate::food::{Effect, WARMED_C};
 use crate::inventory::{Container, Inventory, ItemId, LootBag, PICKUP_RANGE, distance};
 use crate::modifiers::{self, Modifiers};
 use crate::needs::Needs;
+use crate::rest::Shelter;
 use crate::rng::Rng;
 use crate::temperature::{self, Thermal, WARMTH_MAX};
 use crate::vitals::Vitals;
@@ -102,6 +103,10 @@ pub struct Sim {
     pub weapon_durability: f32,
     /// The player's body warmth, 0 to `WARMTH_MAX`.
     pub warmth: f32,
+    /// Where the laid-out bedroll is.
+    pub bedroll: Option<[f32; 3]>,
+    /// Only set while a sleeping hour passes.
+    pub(crate) lying_in: Option<Shelter>,
     pub(crate) rng: Rng,
     pub(crate) next_id: ActorId,
     pub(crate) combat_time: f64,
@@ -121,6 +126,8 @@ impl Default for Sim {
             effects: BTreeMap::new(),
             weapon_durability: WEAPON_MAX,
             warmth: WARMTH_MAX,
+            bedroll: None,
+            lying_in: None,
             rng: Rng::default(),
             next_id: 1,
             combat_time: 0.0,
@@ -178,6 +185,7 @@ impl Sim {
 
     pub fn felt_c(&self) -> f32 {
         let felt = temperature::felt(self.ambient_c(), self.fire_heat());
+        let felt = self.lying_in.map_or(felt, |s| s.felt(felt));
         if self.effects.contains_key(&Effect::Warmed) {
             // A warm meal takes the chill off; it never makes anyone too hot.
             (felt + WARMED_C).min(felt.max(temperature::HOT_C))

@@ -5,6 +5,8 @@ extends RefCounted
 ## +z is its front; yaw 0 faces south (+z), 180 faces north, 90 faces east.
 
 const BRIDGE_X := 0.0
+## (x, z, radius) kept free of grass for the inn bed; rust/sim's `INN_BED` says where it is.
+const INN_BED_CLEAR := Vector3(12.5, 2.8, 1.6)
 ## Spots the overlook vista (tests/vistas.gd) looks out from; tall scenery keeps clear of them.
 const VISTA_CLEAR := [Vector3(-62.0, -50.0, 10.0)]
 ## scene name, x, z, yaw in degrees, half extents (x, z) in metres.

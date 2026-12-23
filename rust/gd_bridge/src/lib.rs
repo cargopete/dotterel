@@ -3,7 +3,7 @@ use sim::attacks::{self, AttackId};
 use sim::combat::{Defence, GUARD_MAX};
 use sim::food::recipes;
 use sim::inventory::{ItemId, item};
-use sim::rest::RestPlan;
+use sim::rest::{INN_BED, Interrupt, RestPlan};
 use sim::temperature::WARMTH_MAX;
 use sim::{ActorId, ActorKind, HitOutcome, Sim};
 
@@ -386,16 +386,52 @@ impl SimWorld {
 
     #[func]
     fn ambush_chance(&self, sleep: i64, guard: i64, repair: i64, danger: f64) -> f64 {
-        plan(sleep, guard, repair).ambush_chance(danger, self.sim.near_fire())
+        self.sim.ambush_chance(plan(sleep, guard, repair), danger)
     }
 
-    /// [hours rested, ambushed as 0 or 1]
+    /// [hours rested, what stopped it: 0 nothing, 1 an ambush, 2 an enemy close by, 3 the cold]
     #[func]
     fn rest(&mut self, sleep: i64, guard: i64, repair: i64, danger: f64) -> PackedInt32Array {
         let o = self.sim.rest(plan(sleep, guard, repair), danger);
-        [o.hours as i32, i32::from(o.ambushed)]
-            .into_iter()
-            .collect()
+        let stopped = match o.interrupted {
+            None => 0,
+            Some(Interrupt::Ambush) => 1,
+            Some(Interrupt::Enemy) => 2,
+            Some(Interrupt::Cold) => 3,
+        };
+        [o.hours as i32, stopped].into_iter().collect()
+    }
+
+    #[func]
+    fn enemy_near(&self) -> bool {
+        self.sim.enemy_near()
+    }
+
+    /// "ground", "bedroll" or "bed": what a rest started here would be on.
+    #[func]
+    fn shelter(&self) -> GString {
+        self.sim.shelter().as_str().into()
+    }
+
+    #[func]
+    fn inn_bed(&self) -> Vector3 {
+        v3(INN_BED)
+    }
+
+    /// Empty unless the bedroll is laid out.
+    #[func]
+    fn bedroll(&self) -> PackedVector3Array {
+        self.sim.bedroll.map(v3).into_iter().collect()
+    }
+
+    #[func]
+    fn lay_bedroll(&mut self) -> bool {
+        self.sim.lay_bedroll()
+    }
+
+    #[func]
+    fn roll_up_bedroll(&mut self) -> bool {
+        self.sim.roll_up_bedroll()
     }
 
     #[func]

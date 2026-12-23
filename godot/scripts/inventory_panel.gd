@@ -8,6 +8,7 @@ signal closed
 signal used(item: String, result: String)
 signal thrown(item: String)
 signal pack_drop_requested
+signal bedroll_requested
 
 var sim: SimWorld
 ## Returns false while something else has the controls.
@@ -108,6 +109,8 @@ func _section(title: String, from_pack: bool) -> void:
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if stack["usable"]:
 			_button(row, "Use", func(): _use(item))
+		elif item == "bedroll":
+			_button(row, "Use", func(): bedroll_requested.emit())
 		_button(row, "Drop", func(): _throw(from_pack, item))
 
 
