@@ -57,5 +57,14 @@ check tests cargo test --workspace
 check clippy cargo clippy --workspace --all-targets -- -D warnings
 check bridge cargo build -p gd_bridge
 check smoke tools/check.sh --smoke-only
+# The playthrough removes old stills before it runs, so these are from this run.
+stills() {
+    local take
+    for take in avoid fight defeat; do
+        verify_png "artifacts/vistas/playthrough_$take.png" || return 1
+    done
+}
+
 check vista vista
 check playthrough tools/playthrough.sh artifacts/vistas
+check stills stills
