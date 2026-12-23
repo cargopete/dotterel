@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use crate::attacks::{AttackId, attack};
 use crate::clock::{HOUR, TIME_SCALE, WorldClock};
 use crate::combat::{Defence, Guard, PARRY_IMPACT, Reaction, Stability};
-use crate::inventory::{Inventory, ItemId, distance, item};
+use crate::food::{Effect, WARMED_C};
+use crate::inventory::{Container, Inventory, ItemId, LootBag, PICKUP_RANGE, distance};
 use crate::modifiers::{self, Modifiers};
-use crate::needs::{NEED_MAX, Needs};
+use crate::needs::Needs;
 use crate::rng::Rng;
 use crate::temperature::{self, Thermal, WARMTH_MAX};
 use crate::vitals::Vitals;
@@ -94,6 +95,10 @@ pub struct Sim {
     pub fires: Vec<Fire>,
     /// World pickups already collected, so they stay gone across saves.
     pub taken: BTreeSet<u32>,
+    /// Bags of loose items on the ground, keyed by an id from the same counter as actors.
+    pub loot: BTreeMap<u32, LootBag>,
+    /// Food buffs and sickness, each until a clock second.
+    pub effects: BTreeMap<Effect, u64>,
     pub weapon_durability: f32,
     /// The player's body warmth, 0 to `WARMTH_MAX`.
     pub warmth: f32,
@@ -112,6 +117,8 @@ impl Default for Sim {
             inventory: Inventory::starting(),
             fires: Vec::new(),
             taken: BTreeSet::new(),
+            loot: BTreeMap::new(),
+            effects: BTreeMap::new(),
             weapon_durability: WEAPON_MAX,
             warmth: WARMTH_MAX,
             rng: Rng::default(),
@@ -170,7 +177,13 @@ impl Sim {
     }
 
     pub fn felt_c(&self) -> f32 {
-        temperature::felt(self.ambient_c(), self.fire_heat())
+        let felt = temperature::felt(self.ambient_c(), self.fire_heat());
+        if self.effects.contains_key(&Effect::Warmed) {
+            // A warm meal takes the chill off; it never makes anyone too hot.
+            (felt + WARMED_C).min(felt.max(temperature::HOT_C))
+        } else {
+            felt
+        }
     }
 
     pub fn thermal(&self) -> Thermal {
@@ -178,7 +191,11 @@ impl Sim {
     }
 
     pub fn modifiers(&self) -> Modifiers {
-        modifiers::player(&self.needs, self.thermal(), &self.inventory)
+        let mut m = modifiers::player(&self.needs, self.thermal(), &self.inventory);
+        for &effect in self.effects.keys() {
+            modifiers::apply(&mut m, effect);
+        }
+        m
     }
 
     pub fn spend_stamina(&mut self, id: ActorId, amount: f32) -> bool {
@@ -204,10 +221,79 @@ impl Sim {
         actor.vitals.take_damage(damage);
         let counts = actor.kind != ActorKind::Player;
         let reaction = actor.stability.take_impact(impact, now, counts);
-        Some(HitOutcome {
-            reaction,
-            dead: !actor.vitals.alive(),
-        })
+        let dead = !actor.vitals.alive();
+        if dead {
+            self.drop_loot(id);
+        }
+        Some(HitOutcome { reaction, dead })
+    }
+
+    /// Called once, as an actor dies.
+    fn drop_loot(&mut self, id: ActorId) {
+        if let Some(a) = self.actors.get(&id)
+            && a.kind == ActorKind::Bandit
+        {
+            let bag = LootBag::bandit(a.position);
+            self.add_bag(bag);
+        }
+    }
+
+    fn add_bag(&mut self, bag: LootBag) {
+        self.loot.insert(self.next_id, bag);
+        self.next_id += 1;
+    }
+
+    /// Takes everything the player can carry from a bag within reach and returns what was taken.
+    /// An emptied bag is removed.
+    pub fn loot_bag(&mut self, bag: u32) -> Vec<(ItemId, u32)> {
+        let from = self.player_position();
+        let Some(b) = self.loot.get_mut(&bag) else {
+            return Vec::new();
+        };
+        if distance(b.position, from) > PICKUP_RANGE {
+            return Vec::new();
+        }
+        let mut taken = Container::default();
+        for (id, _) in b.contents.items.clone() {
+            for made in b.contents.units(id) {
+                if !self.inventory.add_at(id, 1, made) {
+                    break;
+                }
+                b.contents.take_unit(id, made);
+                taken.add(id, 1);
+            }
+        }
+        if b.contents.items.is_empty() {
+            self.loot.remove(&bag);
+        }
+        taken.items.into_iter().collect()
+    }
+
+    /// Throws `n` of an item on the ground, into a bag already at the player's feet if any.
+    pub fn drop_item(&mut self, from_pack: bool, id: ItemId, n: u32) -> bool {
+        if n == 0 {
+            return false;
+        }
+        let Some(made) = self.inventory.remove_from(from_pack, id, n) else {
+            return false;
+        };
+        let at = self.player_position();
+        match self
+            .loot
+            .values_mut()
+            .find(|b| distance(b.position, at) <= PICKUP_RANGE)
+        {
+            Some(b) => made.into_iter().for_each(|m| b.contents.add_made(id, m)),
+            None => {
+                let mut contents = Container::default();
+                made.into_iter().for_each(|m| contents.add_made(id, m));
+                self.add_bag(LootBag {
+                    position: at,
+                    contents,
+                });
+            }
+        }
+        true
     }
 
     /// Pays for an attack. False means too winded to start it.
@@ -250,10 +336,12 @@ impl Sim {
             }
             reaction
         };
-        Some(HitOutcome {
-            reaction,
-            dead: !self.actor(target)?.vitals.alive(),
-        })
+        let dead = !self.actor(target)?.vitals.alive();
+        // A broken guard hurts without going through `apply_hit`.
+        if dead && reaction == Reaction::GuardBreak {
+            self.drop_loot(target);
+        }
+        Some(HitOutcome { reaction, dead })
     }
 
     pub fn revive(&mut self, id: ActorId) {
@@ -267,17 +355,11 @@ impl Sim {
     }
 
     pub fn consume(&mut self, id: ItemId) -> bool {
-        let def = item(id);
-        if (def.food <= 0.0 && def.drink <= 0.0) || !self.inventory.take(id, 1) {
-            return false;
-        }
-        self.needs.food = (self.needs.food + def.food).min(NEED_MAX);
-        self.needs.drink = (self.needs.drink + def.drink).min(NEED_MAX);
-        true
+        self.eat(id).is_some()
     }
 
     pub fn pick_up(&mut self, pickup: u32, id: ItemId) -> bool {
-        if self.taken.contains(&pickup) || !self.inventory.add(id, 1) {
+        if self.taken.contains(&pickup) || !self.inventory.add_at(id, 1, self.clock.seconds) {
             return false;
         }
         self.taken.insert(pickup);
@@ -348,6 +430,7 @@ impl Sim {
         }
         let now = self.clock.seconds;
         self.fires.retain(|f| f.out_at > now);
+        self.effects.retain(|_, until| *until > now);
     }
 
     /// `dt` is real seconds; the world clock runs `TIME_SCALE` faster.
@@ -599,5 +682,72 @@ mod tests {
             assert!(v.alive(), "defeat {n}: {:?}", v.health);
         }
         assert_eq!(sim.actor(p).unwrap().vitals.health.burnt, 75.0);
+    }
+
+    #[test]
+    fn a_dead_bandit_leaves_loot_that_weighs_something() {
+        let (mut sim, p, b) = duel();
+        sim.actor_mut(b).unwrap().position = [1.0, 0.0, 0.0];
+        sim.apply_hit(b, 999.0, 0.0);
+        assert_eq!(sim.loot.len(), 1);
+        let bag = *sim.loot.keys().next().unwrap();
+        sim.actor_mut(p).unwrap().position = [9.0, 0.0, 0.0];
+        assert!(sim.loot_bag(bag).is_empty(), "out of reach");
+        sim.actor_mut(p).unwrap().position = [0.0; 3];
+        let before = sim.inventory.weight();
+        let taken = sim.loot_bag(bag);
+        assert_eq!(
+            taken,
+            [(ItemId::Ration, 2), (ItemId::Water, 1), (ItemId::Herbs, 2)]
+        );
+        assert!((sim.inventory.weight() - before - 2.2).abs() < 1e-4);
+        assert!(sim.loot.is_empty());
+    }
+
+    #[test]
+    fn a_full_player_leaves_the_rest_in_the_bag() {
+        let (mut sim, _, b) = duel();
+        sim.inventory.drop_pack([0.0; 3]);
+        sim.apply_hit(b, 999.0, 0.0);
+        let bag = *sim.loot.keys().next().unwrap();
+        while sim.inventory.add(ItemId::Water, 1) {}
+        assert!(sim.loot_bag(bag).is_empty());
+        assert_eq!(sim.loot[&bag], LootBag::bandit([0.0; 3]));
+    }
+
+    #[test]
+    fn a_guard_broken_to_death_leaves_loot_too() {
+        let (mut sim, p, b) = duel();
+        sim.actor_mut(b).unwrap().vitals.health.current = 1.0;
+        sim.actor_mut(b).unwrap().guard.value = 0.0;
+        let o = sim.strike(p, AttackId::PlayerSwing, b, HELD).unwrap();
+        assert_eq!((o.reaction, o.dead), (Reaction::GuardBreak, true));
+        assert_eq!(sim.loot.len(), 1);
+    }
+
+    #[test]
+    fn thrown_items_share_a_bag_and_can_be_taken_back() {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        assert!(sim.drop_item(true, ItemId::Firewood, 2));
+        assert!(sim.drop_item(false, ItemId::Ration, 1));
+        assert!(
+            !sim.drop_item(false, ItemId::Firewood, 1),
+            "none in the pouch"
+        );
+        assert_eq!(sim.loot.len(), 1);
+        let bag = *sim.loot.keys().next().unwrap();
+        assert_eq!(sim.loot_bag(bag).len(), 2);
+        assert_eq!(sim.inventory.count(ItemId::Firewood), 4);
+    }
+
+    #[test]
+    fn herbs_heal() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        sim.inventory.add(ItemId::Herbs, 1);
+        sim.apply_hit(p, 30.0, 0.0);
+        assert!(sim.consume(ItemId::Herbs));
+        assert_eq!(sim.actor(p).unwrap().vitals.health.current, 82.0);
     }
 }

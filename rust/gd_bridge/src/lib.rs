@@ -1,7 +1,8 @@
 use godot::prelude::*;
 use sim::attacks::{self, AttackId};
 use sim::combat::{Defence, GUARD_MAX};
-use sim::inventory::ItemId;
+use sim::food::recipes;
+use sim::inventory::{ItemId, item};
 use sim::rest::RestPlan;
 use sim::temperature::WARMTH_MAX;
 use sim::{ActorId, ActorKind, HitOutcome, Sim};
@@ -147,9 +148,153 @@ impl SimWorld {
             .collect()
     }
 
+    /// Eats or drinks one. Returns "" if there was none, else "fresh", "stale" or "spoiled",
+    /// with "+sick" if it turned the stomach.
     #[func]
-    fn consume(&mut self, item: GString) -> bool {
-        item_id(&item).is_some_and(|i| self.sim.consume(i))
+    fn eat(&mut self, item: GString) -> GString {
+        match item_id(&item).and_then(|i| self.sim.eat(i)) {
+            None => GString::new(),
+            Some(e) if e.sick => GString::from(&format!("{}+sick", e.freshness.as_str())),
+            Some(e) => e.freshness.as_str().into(),
+        }
+    }
+
+    /// The best thing to eat that has not spoiled, or "".
+    #[func]
+    fn best_food(&self) -> GString {
+        self.sim
+            .best_food()
+            .map_or_else(GString::new, |i| item(i).name.as_str().into())
+    }
+
+    #[func]
+    fn near_fire(&self) -> bool {
+        self.sim.near_fire()
+    }
+
+    /// Campfire recipes as {name, needs, minutes, ready}.
+    #[func]
+    fn recipes(&self) -> Array<VarDictionary> {
+        recipes()
+            .iter()
+            .map(|r| {
+                let needs: Vec<String> = r
+                    .inputs
+                    .iter()
+                    .map(|&(i, n)| {
+                        format!("{n} {} (have {})", item(i).name, self.sim.sound_count(i))
+                    })
+                    .collect();
+                vdict! {
+                    "name" => item(r.output).name.as_str(),
+                    "needs" => needs.join(", "),
+                    "minutes" => r.minutes as i64,
+                    "ready" => self.sim.has_ingredients(r),
+                }
+            })
+            .collect()
+    }
+
+    /// Returns "" on success, else why not.
+    #[func]
+    fn cook(&mut self, output: GString) -> GString {
+        match item_id(&output).map(|i| self.sim.cook(i)) {
+            Some(Err(e)) => GString::from(&e.to_string()),
+            Some(Ok(())) => GString::new(),
+            None => "There is no such recipe.".into(),
+        }
+    }
+
+    /// Spoiled units in the pouch and pack.
+    #[func]
+    fn spoiled(&self) -> i64 {
+        self.sim.inventory.spoiled(self.sim.clock.seconds).into()
+    }
+
+    /// Active buffs and sickness as {name, minutes}.
+    #[func]
+    fn effects(&self) -> Array<VarDictionary> {
+        let now = self.sim.clock.seconds;
+        self.sim
+            .effects
+            .iter()
+            .map(|(e, until)| {
+                vdict! {
+                    "name" => e.as_str(),
+                    "minutes" => until.saturating_sub(now).div_ceil(60) as i64,
+                }
+            })
+            .collect()
+    }
+
+    /// Takes what can be carried from a bag within reach, as "2 ration" strings.
+    #[func]
+    fn loot(&mut self, bag: i64) -> PackedStringArray {
+        let Ok(bag) = u32::try_from(bag) else {
+            return PackedStringArray::new();
+        };
+        self.sim
+            .loot_bag(bag)
+            .into_iter()
+            .map(|(i, n)| GString::from(&format!("{n} {}", item(i).name)))
+            .collect()
+    }
+
+    #[func]
+    fn bag_ids(&self) -> PackedInt64Array {
+        self.sim.loot.keys().map(|i| i64::from(*i)).collect()
+    }
+
+    #[func]
+    fn bag_position(&self, bag: i64) -> Vector3 {
+        u32::try_from(bag)
+            .ok()
+            .and_then(|b| self.sim.loot.get(&b))
+            .map_or(Vector3::ZERO, |b| v3(b.position))
+    }
+
+    #[func]
+    fn drop_item(&mut self, from_pack: bool, item: GString, count: i64) -> bool {
+        let Ok(count) = u32::try_from(count) else {
+            return false;
+        };
+        item_id(&item).is_some_and(|i| self.sim.drop_item(from_pack, i, count))
+    }
+
+    /// Inventory rows of the pouch, or of the pack if it is worn.
+    #[func]
+    fn stacks(&self, from_pack: bool) -> Array<VarDictionary> {
+        let inv = &self.sim.inventory;
+        let container = if from_pack {
+            inv.worn().map(|p| &p.contents)
+        } else {
+            Some(&inv.pouch)
+        };
+        container
+            .map(|c| c.stacks())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(i, n)| {
+                let def = item(i);
+                let state =
+                    container.map_or_else(String::new, |c| c.state(i, self.sim.clock.seconds));
+                vdict! {
+                    "state" => state.as_str(),
+                    "name" => def.name.as_str(),
+                    "count" => n,
+                    "weight" => def.weight * n as f32,
+                    "category" => def.category.as_str(),
+                    "usable" => def.usable(),
+                }
+            })
+            .collect()
+    }
+
+    /// [weight carried, capacity]
+    #[func]
+    fn carry(&self) -> PackedFloat32Array {
+        let inv = &self.sim.inventory;
+        [inv.weight(), inv.capacity()].into_iter().collect()
     }
 
     #[func]
