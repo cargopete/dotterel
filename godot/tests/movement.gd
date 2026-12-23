@@ -60,6 +60,7 @@ func _run() -> void:
 	for degrees: float in [30.0, 40.0]:
 		await _walkable(degrees)
 	await _steep(60.0)
+	await _rocks()
 	await _lane_and_bridge()
 	await _hills()
 
@@ -162,6 +163,93 @@ func _steep(degrees: float) -> void:
 	_release()
 	_check(highest < 0.3 and _player.global_position.z < TOE_Z + 1.0, "%.0f degrees: stopped at the foot (rose %.2f m)" % [degrees, highest])
 	ground.free()
+
+
+## Every rock low enough to jump is solid from the side and holds a player who lands on it.
+func _rocks() -> void:
+	var rocks := []
+	var solid := 0
+	for body: StaticBody3D in _main.find_children("Colliders", "StaticBody3D", true, false):
+		for col: CollisionShape3D in body.get_children():
+			solid += 1
+			var box := AABB(col.global_transform * (col.shape as ConvexPolygonShape3D).points[0], Vector3.ZERO)
+			for point: Vector3 in (col.shape as ConvexPolygonShape3D).points:
+				box = box.expand(col.global_transform * point)
+			var mid := box.get_center()
+			var ground: float = _main.terrain.height_at(mid.x, mid.z)
+			var rise := box.end.y - ground
+			# Dry, level ground, away from the edge of the map.
+			var level := absf(_main.terrain.height_at(mid.x + 2.0, mid.z) - ground) < 0.4 and absf(_main.terrain.height_at(mid.x, mid.z + 2.0) - ground) < 0.4
+			if rise > 0.6 and rise < 1.35 and level and ground > -0.3 and ground < 2.0:
+				rocks.append({"mid": mid, "ground": ground, "rise": rise, "half": maxf(box.size.x, box.size.z) * 0.5})
+	_check(solid == 36, "all 36 scattered rocks have colliders (%d)" % solid)
+	var mounted := 0
+	var blocked := 0
+	for rock: Dictionary in rocks:
+		if await _walk_into(rock):
+			blocked += 1
+		if await _jump_onto(rock):
+			mounted += 1
+		else:
+			print("      could not stand on the rock at %s, %.2f m high" % [rock.mid, rock.rise])
+	_check(rocks.size() >= 2 and mounted == rocks.size(), "the player jumps onto a rock and stands on it (%d of %d)" % [mounted, rocks.size()])
+	_check(blocked > 0, "and cannot walk through one (%d of %d stopped him or lifted him)" % [blocked, rocks.size()])
+
+
+func _approach(rock: Dictionary, angle: float) -> void:
+	var from: Vector3 = rock.mid + Vector3(sin(angle), 0, cos(angle)) * (rock.half + 1.5)
+	from.y = _main.terrain.height_at(from.x, from.z) + 0.1
+	await _place(from)
+	_player._yaw.rotation.y = angle
+
+
+func _over(rock: Dictionary) -> float:
+	return Vector2(_player.global_position.x - rock.mid.x, _player.global_position.z - rock.mid.z).length()
+
+
+## True if walking at the rock never puts his feet inside its middle at ground level.
+func _walk_into(rock: Dictionary) -> bool:
+	await _approach(rock, 0.0)
+	Input.action_press("move_forward")
+	var through := false
+	for i in 90:
+		await physics_frame
+		through = through or (_over(rock) < 0.25 and _player.global_position.y - rock.ground < 0.15)
+	_release()
+	return not through
+
+
+func _jump_onto(rock: Dictionary) -> bool:
+	for side in 4:
+		await _approach(rock, side * PI / 2.0)
+		Input.action_press("move_forward")
+		var jumped := false
+		for i in 120:
+			await physics_frame
+			if not jumped and _over(rock) < rock.half + 0.7:
+				jumped = true
+				_key(KEY_SPACE, true)
+			if jumped and _over(rock) < 0.3:
+				break
+		_release()
+		_key(KEY_SPACE, false)
+		await _frames(60)
+		var height: float = _player.global_position.y - rock.ground
+		var stood := true
+		for i in 30:
+			await physics_frame
+			stood = stood and _player.is_on_floor() and absf(_player.global_position.y - rock.ground - height) < 0.05
+		if stood and height > 0.4:
+			return true
+	return false
+
+
+## A real key event: the jump is buffered from input, as in play.
+func _key(code: Key, pressed: bool) -> void:
+	var ev := InputEventKey.new()
+	ev.physical_keycode = code
+	ev.pressed = pressed
+	Input.parse_input_event(ev)
 
 
 ## South from the square, down the lane and over the bridge to the far bank.

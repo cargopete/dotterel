@@ -233,6 +233,8 @@ func _checks() -> void:
 	await _until(func(): return b.state == Bandit.State.WINDUP, 1.0)
 	_check(b.state == Bandit.State.WINDUP and not _player.start_attack(), "swinging into his guard gets a riposte")
 
+	await _check_dead_stays_dead()
+	await _check_goes_round()
 	await _check_hit_window()
 	await _check_dodge()
 	await _check_ladder()
@@ -304,6 +306,7 @@ func _check_aggro() -> void:
 	var gap := b.global_position.distance_to(_player.global_position)
 	_check(b.state == Bandit.State.CHASE and gap <= Bandit.AGGRO_RANGE + 0.2, "bandit notices the player walking into his range (%.1f m)" % gap)
 	_check(await _until(func(): return b.state == Bandit.State.WINDUP, 10.0), "he closes and telegraphs an attack")
+	_check(b._anim.current_animation in ["attack", "overhead"], "swinging his axe as he does (%s)" % b._anim.current_animation)
 	_check(await _until(func(): return _hp(_player.actor_id) < 100.0, 3.0), "and the attack lands on a player who does nothing")
 
 	b = await _setup(20.0, 1)
@@ -313,6 +316,52 @@ func _check_aggro() -> void:
 	await _frames(30)
 	_check(b.state == Bandit.State.CHASE, "being hit brings him on from outside his range")
 	_check(await _until(func(): return b.state == Bandit.State.WINDUP, 10.0), "and he attacks")
+
+
+## Something solid between them, dead ahead: he goes round it instead of pressing into it.
+func _check_goes_round() -> void:
+	var b := await _setup(8.0, 1)
+	var rock := StaticBody3D.new()
+	var col := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = 1.5
+	shape.height = 3.0
+	col.shape = shape
+	rock.add_child(col)
+	rock.position = Vector3(0, 1.5, -4.0)
+	_main.add_child(rock)
+	_check(await _until(func(): return b.global_position.distance_to(_player.global_position) <= Bandit.REACH + 0.3, 10.0), "bandit goes round a rock to reach the player (%.1f m off)" % b.global_position.distance_to(_player.global_position))
+	rock.free()
+
+
+## Killed on his feet, mid-swing or on the ground, he never gets up, gives chase or strikes again.
+func _check_dead_stays_dead() -> void:
+	for when: Bandit.State in [Bandit.State.CHASE, Bandit.State.WINDUP, Bandit.State.DOWN]:
+		var name: String = Bandit.State.keys()[when]
+		var b := await _setup(1.7, 1)
+		var id := b.actor_id
+		await _frames(2)
+		if when == Bandit.State.WINDUP:
+			b._start_attack(Bandit.SWING)
+		else:
+			b._enter(when)
+		await _frames(30 if when == Bandit.State.DOWN else 2)
+		var after: Array[Bandit.State] = []
+		b.on_struck(_sim.apply_hit(id, 500.0, 1.0))
+		b.state_changed.connect(func(s): after.append(s))
+		var health := _hp(_player.actor_id)
+		var stayed := true
+		for i in 60 * 6:
+			await physics_frame
+			if i == 60:
+				b.reset_to_home()
+				b._enter(Bandit.State.CHASE)
+				b.on_struck("flinch")
+			stayed = stayed and not _sim.is_alive(id)
+			if is_instance_valid(b):
+				stayed = stayed and b.state == Bandit.State.DEAD and b._anim.assigned_animation == "death"
+		_check(stayed and after.is_empty(), "killed in %s, he stays dead for 6 s: %s" % [name, after])
+		_check(_hp(_player.actor_id) == health, "and lands nothing afterwards (%s)" % name)
 
 
 ## A swing hurts only while its hit window is open, whenever the target turns up.

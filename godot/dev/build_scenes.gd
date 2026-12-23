@@ -195,11 +195,11 @@ func _lamp(name: String, glb: String) -> void:
 	_save(r, "res://scenes/props/%s.tscn" % name.to_snake_case())
 
 
-func _skin(name: String, tex: String, height: float) -> void:
+## The training dummy. The player and the bandit are rigged models that scripts/char_anim.gd loads.
+func _skin(name: String, height: float) -> void:
 	var m: ArrayMesh = load("res://assets/characters/%s.obj" % name)
-	var texture: Texture2D = load("res://assets/characters/%s_Texture.png" % name)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = texture
+	mat.albedo_texture = load("res://assets/characters/%s_Texture.png" % name)
 	mat.roughness = 0.85
 	var s := height / m.get_aabb().size.y
 	var root := Node3D.new()
@@ -211,46 +211,17 @@ func _skin(name: String, tex: String, height: float) -> void:
 	model.rotation_degrees.y = 180.0
 	root.add_child(model)
 	var body_mesh := ArrayMesh.new()
-	var sword_mesh: ArrayMesh = null
 	for i in m.get_surface_count():
-		var sname := m.surface_get_name(i)
-		var arrays := m.surface_get_arrays(i)
-		if sname.contains("Dagger"):
+		if m.surface_get_name(i).contains("Dagger"):
 			continue
-		if name == "Warrior" and sname.contains("Sword"):
-			sword_mesh = ArrayMesh.new()
-			sword_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			sword_mesh.surface_set_material(0, load_sword_material())
-		else:
-			body_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			body_mesh.surface_set_material(body_mesh.get_surface_count() - 1, mat)
+		body_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, m.surface_get_arrays(i))
+		body_mesh.surface_set_material(body_mesh.get_surface_count() - 1, mat)
 	ResourceSaver.save(body_mesh, "res://assets/characters/%s_body.res" % name.to_lower())
 	var body := MeshInstance3D.new()
 	body.name = "Body"
 	body.mesh = load("res://assets/characters/%s_body.res" % name.to_lower())
 	model.add_child(body)
-	if sword_mesh != null:
-		ResourceSaver.save(sword_mesh, "res://assets/characters/%s_sword.res" % name.to_lower())
-		# The sword pivots at the hand: Sword is the pivot node, SwordMesh offset back by the pivot.
-		var pivot := Vector3(-0.455, 1.15, 0.05)
-		var sword := Node3D.new()
-		sword.name = "Sword"
-		sword.position = pivot
-		model.add_child(sword)
-		var sm := MeshInstance3D.new()
-		sm.name = "SwordMesh"
-		sm.mesh = load("res://assets/characters/%s_sword.res" % name.to_lower())
-		sm.position = -pivot
-		sword.add_child(sm)
 	_save(root, "res://scenes/characters/%s.tscn" % name.to_lower())
-
-
-func load_sword_material() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = load("res://assets/characters/Warrior_Sword_Texture.png")
-	m.roughness = 0.5
-	m.metallic = 0.3
-	return m
 
 
 # ---------------------------------------------------------------- landmarks
@@ -406,9 +377,9 @@ func _village() -> void:
 	_scatter(nature, "FlowersB", N % "Flower_4_Group", 110, 15, {radius_max = 70.0, max_slope = 0.3, river_clear = 5.0, scale_range = Vector2(0.35, 0.65)})
 	_scatter(nature, "Bushes", N % "Bush_Common", 70, 16, {scale_range = Vector2(0.6, 1.0), radius_max = 85.0, building_clear = 2.5, river_clear = 8.0})
 	_scatter(nature, "BushesFlowering", N % "Bush_Common_Flowers", 24, 17, {scale_range = Vector2(0.5, 0.85), radius_max = 70.0, building_clear = 2.5, river_clear = 8.0})
-	_scatter(nature, "Rocks1", N % "Rock_Medium_1", 12, 18, {radius_max = 100.0, max_slope = 0.9, river_clear = 4.0, scale_range = Vector2(0.45, 1.3), sink = 0.15})
-	_scatter(nature, "Rocks2", N % "Rock_Medium_2", 12, 19, {radius_max = 100.0, max_slope = 0.9, river_clear = 4.0, scale_range = Vector2(0.45, 1.3), sink = 0.15})
-	_scatter(nature, "Rocks3", N % "Rock_Medium_3", 12, 20, {radius_max = 100.0, max_slope = 0.9, river_clear = 4.0, scale_range = Vector2(0.45, 1.3), sink = 0.15})
+	_scatter(nature, "Rocks1", N % "Rock_Medium_1", 12, 18, {radius_max = 100.0, max_slope = 0.9, river_clear = 4.0, scale_range = Vector2(0.45, 1.3), sink = 0.15, solid = true})
+	_scatter(nature, "Rocks2", N % "Rock_Medium_2", 12, 19, {radius_max = 100.0, max_slope = 0.9, river_clear = 4.0, scale_range = Vector2(0.45, 1.3), sink = 0.15, solid = true})
+	_scatter(nature, "Rocks3", N % "Rock_Medium_3", 12, 20, {radius_max = 100.0, max_slope = 0.9, river_clear = 4.0, scale_range = Vector2(0.45, 1.3), sink = 0.15, solid = true})
 	_scatter(nature, "OaksA", N % "CommonTree_1", 26, 21, {radius_min = 30.0, radius_max = 125.0, building_clear = 7.0, river_clear = 10.0, scale_range = Vector2(0.9, 1.5), sink = 0.1, keep_vistas_clear = true})
 	_scatter(nature, "OaksB", N % "CommonTree_2", 26, 22, {radius_min = 30.0, radius_max = 125.0, building_clear = 7.0, river_clear = 10.0, scale_range = Vector2(0.9, 1.5), sink = 0.1, keep_vistas_clear = true})
 	_scatter(nature, "OaksC", N % "CommonTree_3", 26, 23, {radius_min = 34.0, radius_max = 125.0, building_clear = 7.0, river_clear = 10.0, scale_range = Vector2(0.9, 1.5), sink = 0.1, keep_vistas_clear = true})
@@ -478,9 +449,7 @@ func _run() -> void:
 	_prop("WheelBarrow", "WheelBarrow", 0.7)
 	_prop("PileOfLogs", "PileOfLogs", 0.8)
 	_lamp("StreetLamp", "StreetLamp_Hanging")
-	_skin("Warrior", "", 1.8)
-	_skin("Rogue", "", 1.8)
-	_skin("Monk", "", 1.8)
+	_skin("Monk", 1.8)
 	_bridge()
 	_terrain_scene()
 	_water_scene()

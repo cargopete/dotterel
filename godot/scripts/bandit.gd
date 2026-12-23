@@ -26,9 +26,13 @@ const LUNGE_SPEED := 5.0
 const PATROL := Vector3(6, 0, 3)
 const PATROL_PAUSE_S := 2.0
 const PATROL_TIMEOUT_S := 12.0
+## How long he follows the face of something in his way before heading for his goal again.
+const DETOUR_S := 0.5
 const FLEE_BELOW := 0.2
 const GRAVITY := 20.0
 const BASE_COLOUR := Color(1.0, 1.0, 1.0)
+## Over white, so a struck bandit's texture flares.
+const HIT_COLOUR := Color(3.0, 3.0, 3.0)
 const WARN_COLOUR := Color(1.0, 0.55, 0.1)
 const OVERHEAD_COLOUR := Color(1.0, 0.1, 0.1)
 
@@ -46,7 +50,6 @@ var _t := 0.0
 var _landed := false
 var _visual: Node3D
 var _mat: StandardMaterial3D
-var _club: Node3D
 var _anim: CharAnim
 var _timing := PackedFloat32Array()
 var _stagger_s := STAGGER_S
@@ -54,6 +57,10 @@ var _hitstop_t := 0.0
 var _saw_swing := false
 var _outbound := true
 var _pause_t := PATROL_PAUSE_S
+var _detour := Vector3.ZERO
+var _detour_t := 0.0
+## Which way round he is going; kept, so he does not dither in front of a rock.
+var _detour_side := 1.0
 
 
 func _ready() -> void:
@@ -72,27 +79,12 @@ func _ready() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	var model: Node3D = load("res://scenes/characters/rogue.tscn").instantiate()
-	_visual.add_child(model)
+	_anim = CharAnim.load_rig(_visual, "res://assets/characters/Rogue_Hooded.glb", "res://assets/characters/axe_1handed.gltf")
 	# A material of its own, so the warning and hit flashes tint this bandit only.
-	var meshes := model.find_children("*", "MeshInstance3D", true, false)
-	_mat = (meshes[0] as MeshInstance3D).mesh.surface_get_material(0).duplicate()
-	for mi: MeshInstance3D in meshes:
+	_mat = _anim.body_meshes[0].mesh.surface_get_material(0).duplicate()
+	for mi in _anim.body_meshes:
 		mi.material_override = _mat
 	_mat.albedo_color = BASE_COLOUR
-	var club := MeshInstance3D.new()
-	var cb := BoxMesh.new()
-	cb.size = Vector3(0.1, 0.1, 0.9)
-	club.mesh = cb
-	club.position.z = -0.45
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.3, 0.2, 0.12)
-	club.material_override = wood
-	_club = Node3D.new()
-	_club.position = Vector3(0.4, 1.1, 0)
-	_club.add_child(club)
-	_visual.add_child(_club)
-	_anim = CharAnim.attach(_visual, [model, _club])
 
 
 func _physics_process(delta: float) -> void:
@@ -169,10 +161,37 @@ func _physics_process(delta: float) -> void:
 				_enter(State.IDLE)
 		State.DEAD:
 			_move(Vector3.ZERO, 0.0)
-	if state != State.DEAD:
-		_pose(delta)
+	var wanted := Vector3(velocity.x, 0, velocity.z)
 	move_and_slide()
+	_steer_round(wanted, delta)
 	_animate()
+
+
+## Walking straight at a goal stalls against anything solid between, so turn along its face.
+func _steer_round(wanted: Vector3, delta: float) -> void:
+	_detour_t -= delta
+	if state not in [State.IDLE, State.CHASE, State.FLEE] or wanted.length() < 0.5:
+		return
+	var made := get_position_delta()
+	made.y = 0.0
+	if made.dot(wanted.normalized()) > wanted.length() * delta * 0.5:
+		return
+	for i in get_slide_collision_count():
+		var hit := get_slide_collision(i)
+		var normal := hit.get_normal()
+		normal.y = 0.0
+		if not hit.get_collider() is StaticBody3D or normal.length() < 0.3:
+			continue
+		var along := Vector3.UP.cross(normal.normalized())
+		if _detour_t < -DETOUR_S:
+			# A new obstacle: take the side nearer to where he was heading.
+			_detour_side = -1.0 if along.dot(wanted) < 0.0 else 1.0
+		elif _detour_t > 0.0:
+			# Blocked while going round: try the other way.
+			_detour_side = -_detour_side
+		_detour = along * _detour_side
+		_detour_t = DETOUR_S
+		return
 
 
 func _animate() -> void:
@@ -242,30 +261,10 @@ func _telegraph(left: float) -> void:
 	_mat.emission_energy_multiplier = 2.0
 
 
-func _pose(delta: float) -> void:
-	var lean := 0.0
-	var club := Vector3.ZERO
-	match state:
-		State.GUARD:
-			lean = 0.08
-			club = Vector3(0.9, 0.9, 0)
-		State.WINDUP:
-			lean = 0.3 if attack == OVERHEAD else 0.18
-			club = Vector3(2.2, 0, 0) if attack == OVERHEAD else Vector3(0, -1.4, 0)
-		State.STRIKE:
-			lean = -0.35
-			club = Vector3(-0.6, 0, 0) if attack == OVERHEAD else Vector3(0, 1.4, 0)
-		State.STAGGERED:
-			lean = 0.4
-		State.DOWN:
-			lean = 1.45 if _t < DOWN_S - 0.4 else 0.0
-	var speed := 30.0 if state == State.STRIKE else 10.0
-	_visual.rotation.x = lerpf(_visual.rotation.x, lean, minf(speed * delta, 1.0))
-	if _club:
-		_club.rotation = _club.rotation.lerp(club, minf(speed * delta, 1.0))
-
-
 func _enter(next: State) -> void:
+	# The dead stay dead: no timer, blow or reset moves him on.
+	if state == State.DEAD:
+		return
 	state = next
 	_t = 0.0
 	if next != State.STRIKE:
@@ -273,11 +272,12 @@ func _enter(next: State) -> void:
 		_mat.emission_enabled = false
 	match next:
 		State.WINDUP:
-			_anim.act(&"attack", _timing[0] + _timing[1] + _timing[2])
+			var clip := &"overhead" if attack == OVERHEAD else &"attack"
+			_anim.swing(clip, _timing[0], _timing[0] + _timing[1] + _timing[2])
 		State.STAGGERED:
 			_anim.act(&"hit", _stagger_s)
 		State.DOWN:
-			_anim.act(&"hit")
+			_anim.knockdown(DOWN_S)
 		State.GUARD, State.IDLE:
 			_anim.cancel()
 	state_changed.emit(next)
@@ -285,6 +285,8 @@ func _enter(next: State) -> void:
 
 func _move(dir: Vector3, speed: float) -> void:
 	dir.y = 0.0
+	if _detour_t > 0.0 and speed > STEP_SPEED:
+		dir = _detour
 	if dir.length() > 0.01:
 		rotation.y = atan2(-dir.x, -dir.z)
 	var v := dir.normalized() * speed
@@ -298,6 +300,8 @@ func _health_fraction() -> float:
 
 
 func reset_to_home() -> void:
+	if state == State.DEAD:
+		return
 	global_position = home
 	velocity = Vector3.ZERO
 	_enter(State.IDLE)
@@ -309,8 +313,6 @@ func on_struck(result: String) -> void:
 	_hitstop_t = Player.HITSTOP
 	if result.ends_with("+dead"):
 		_enter(State.DEAD)
-		# Level out whatever lean he died in; the clip does the falling.
-		create_tween().tween_property(_visual, "rotation:x", 0.0, 0.2)
 		_anim.act(&"death")
 		collision_layer = 0
 		died.emit()
@@ -334,5 +336,5 @@ func on_struck(result: String) -> void:
 			# A light hit does not stop a swing already under way, so it keeps its clip.
 			if state != State.WINDUP and state != State.STRIKE:
 				_anim.act(&"hit")
-	_mat.albedo_color = Color.WHITE
+	_mat.albedo_color = HIT_COLOUR
 	create_tween().tween_property(_mat, "albedo_color", BASE_COLOUR, 0.25)
