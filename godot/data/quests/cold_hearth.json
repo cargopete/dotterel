@@ -1,0 +1,56 @@
+{
+  "id": "cold_hearth",
+  "title": "A Cold Hearth",
+  "start": "ask",
+  "stages": [
+    {
+      "id": "ask",
+      "text": "The reeve wants a word about the chapel stove.",
+      "objectives": [
+        { "id": "reeve", "type": "talk", "npc": "reeve", "text": "Speak to the reeve" }
+      ],
+      "next": [{ "to": "wood" }]
+    },
+    {
+      "id": "wood",
+      "text": "The stove needs six bundles before dark.",
+      "objectives": [
+        { "id": "firewood", "type": "collect", "item": "firewood", "count": 6, "text": "Gather firewood" }
+      ],
+      "next": [{ "to": "road" }]
+    },
+    {
+      "id": "road",
+      "text": "A bandit holds the road. Put him down, or slip past to the far bank.",
+      "mode": "any",
+      "objectives": [
+        { "id": "fight", "type": "kill", "target": "bandit", "text": "Kill the bandit" },
+        { "id": "slip", "type": "reach", "place": "far_bank", "text": "Reach the far bank" },
+        { "id": "late", "type": "flag", "flag": "chapel_stove_cold", "text": "Be back before the stove dies" }
+      ],
+      "next": [
+        { "to": "too_late", "when": [{ "type": "done", "objective": "late" }] },
+        { "to": "cleared", "when": [{ "type": "done", "objective": "fight" }] },
+        { "to": "slipped", "when": [{ "type": "done", "objective": "slip" }] }
+      ]
+    },
+    {
+      "id": "cleared",
+      "text": "The road is open again.",
+      "outcome": "complete",
+      "rewards": { "coin": 12, "items": { "ration": 2 }, "flags": ["road_clear"] }
+    },
+    {
+      "id": "slipped",
+      "text": "You got through, but the bandit is still there.",
+      "outcome": "complete",
+      "rewards": { "coin": 5 }
+    },
+    {
+      "id": "too_late",
+      "text": "The stove went out and the chapel slept cold.",
+      "outcome": "fail",
+      "rewards": { "flags": ["reeve_disappointed"] }
+    }
+  ]
+}

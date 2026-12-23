@@ -6,6 +6,7 @@ pub mod combat;
 pub mod inventory;
 pub mod modifiers;
 pub mod needs;
+pub mod quest;
 pub mod rest;
 pub mod rng;
 pub mod save;

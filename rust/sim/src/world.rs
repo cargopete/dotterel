@@ -8,6 +8,7 @@ use crate::combat::{Defence, Guard, PARRY_IMPACT, Reaction, Stability};
 use crate::inventory::{Inventory, ItemId, distance, item};
 use crate::modifiers::{self, Modifiers};
 use crate::needs::{NEED_MAX, Needs};
+use crate::quest::{Event, Journal, QuestBook, QuestError};
 use crate::rng::Rng;
 use crate::temperature::{self, Thermal};
 use crate::vitals::Vitals;
@@ -90,6 +91,10 @@ pub struct Sim {
     /// World pickups already collected, so they stay gone across saves.
     pub taken: BTreeSet<u32>,
     pub weapon_durability: f32,
+    /// Quest progress, world flags and coin.
+    pub journal: Journal,
+    /// Loaded quest definitions; not saved.
+    pub quest_book: QuestBook,
     pub(crate) rng: Rng,
     pub(crate) next_id: ActorId,
     pub(crate) combat_time: f64,
@@ -106,6 +111,8 @@ impl Default for Sim {
             fires: Vec::new(),
             taken: BTreeSet::new(),
             weapon_durability: WEAPON_MAX,
+            journal: Journal::default(),
+            quest_book: QuestBook::default(),
             rng: Rng::default(),
             next_id: 1,
             combat_time: 0.0,
@@ -189,10 +196,25 @@ impl Sim {
         actor.vitals.take_damage(damage);
         let counts = actor.kind != ActorKind::Player;
         let reaction = actor.stability.take_impact(impact, now, counts);
-        Some(HitOutcome {
-            reaction,
-            dead: !actor.vitals.alive(),
-        })
+        let dead = !actor.vitals.alive();
+        if dead {
+            self.count_kill(id);
+        }
+        Some(HitOutcome { reaction, dead })
+    }
+
+    /// Every death in the sim counts toward kill objectives, so scenes must not report it again.
+    fn count_kill(&mut self, id: ActorId) {
+        let name = match self.actor(id).map(|a| a.kind) {
+            Some(ActorKind::Bandit) => "bandit",
+            Some(ActorKind::Dummy) => "dummy",
+            Some(ActorKind::Player) | None => return,
+        };
+        self.report_event(Event::Kill(name, 1));
+    }
+
+    pub fn load_quests(&mut self, json: &str) -> Result<(), QuestError> {
+        self.quest_book.load(json)
     }
 
     /// Pays for an attack. False means too winded to start it.
@@ -235,10 +257,12 @@ impl Sim {
             }
             reaction
         };
-        Some(HitOutcome {
-            reaction,
-            dead: !self.actor(target)?.vitals.alive(),
-        })
+        let dead = !self.actor(target)?.vitals.alive();
+        // Only a guard break does damage here; a parry's attacker takes none.
+        if dead && reaction == Reaction::GuardBreak {
+            self.count_kill(target);
+        }
+        Some(HitOutcome { reaction, dead })
     }
 
     pub fn revive(&mut self, id: ActorId) {
@@ -332,6 +356,7 @@ impl Sim {
             a.stability.tick(dt as f32);
             a.guard.tick(dt as f32);
         }
+        self.update_quests();
     }
 }
 

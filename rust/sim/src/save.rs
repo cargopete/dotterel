@@ -6,6 +6,7 @@ use crate::Sim;
 use crate::clock::WorldClock;
 use crate::inventory::Inventory;
 use crate::needs::Needs;
+use crate::quest::Journal;
 use crate::rng::Rng;
 use crate::world::{Actor, ActorId, Fire, WEAPON_MAX};
 
@@ -17,11 +18,12 @@ pub enum SaveError {
     Decode(#[from] ron::error::SpannedError),
 }
 
-/// Old variants stay forever and migrate forward on load; never edit a shipped one.
+/// Old variants stay forever and migrate forward on load. A shipped one only ever gains
+/// `#[serde(default)]` fields; anything else needs a new variant.
 #[derive(Serialize, Deserialize)]
 enum SaveFile {
     V1(SaveV1),
-    V2(SaveV2),
+    V2(Box<SaveV2>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,6 +45,8 @@ struct SaveV2 {
     taken: BTreeSet<u32>,
     weapon_durability: f32,
     rng: Rng,
+    #[serde(default)]
+    journal: Journal,
 }
 
 impl From<SaveV1> for SaveV2 {
@@ -57,12 +61,13 @@ impl From<SaveV1> for SaveV2 {
             taken: BTreeSet::new(),
             weapon_durability: WEAPON_MAX,
             rng: Rng::default(),
+            journal: Journal::default(),
         }
     }
 }
 
 pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
-    let file = SaveFile::V2(SaveV2 {
+    let file = SaveFile::V2(Box::new(SaveV2 {
         clock: sim.clock,
         needs: sim.needs,
         actors: sim.actors.clone(),
@@ -72,7 +77,8 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
         taken: sim.taken.clone(),
         weapon_durability: sim.weapon_durability,
         rng: sim.rng,
-    });
+        journal: sim.journal.clone(),
+    }));
     Ok(ron::ser::to_string_pretty(
         &file,
         ron::ser::PrettyConfig::default(),
@@ -81,7 +87,7 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
 
 pub fn from_str(s: &str) -> Result<Sim, SaveError> {
     let v = match ron::from_str(s)? {
-        SaveFile::V1(v1) => SaveV2::from(v1),
+        SaveFile::V1(v1) => Box::new(SaveV2::from(v1)),
         SaveFile::V2(v2) => v2,
     };
     Ok(Sim {
@@ -94,6 +100,7 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
         taken: v.taken,
         weapon_durability: v.weapon_durability,
         rng: v.rng,
+        journal: v.journal,
         ..Sim::default()
     })
 }
