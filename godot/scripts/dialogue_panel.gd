@@ -1,0 +1,109 @@
+class_name DialoguePanel
+extends CanvasLayer
+## What a villager says and what can be said back. Click a reply or press its number; E or Esc
+## walks away.
+
+signal closed
+
+var sim: SimWorld
+var speaker: Villager
+## The dialogue node on show.
+var node := ""
+
+var _name: Label
+var _line: Label
+var _replies: VBoxContainer
+
+
+func _ready() -> void:
+	layer = 10
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_bottom = -40
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0.08, 0.07, 0.06, 0.9)
+	back.set_content_margin_all(18)
+	back.set_corner_radius_all(8)
+	panel.add_theme_stylebox_override("panel", back)
+	add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	box.custom_minimum_size.x = 720
+	panel.add_child(box)
+	_name = Label.new()
+	_name.add_theme_font_size_override("font_size", 18)
+	_name.add_theme_color_override("font_color", Color(0.95, 0.75, 0.4))
+	box.add_child(_name)
+	_line = Label.new()
+	_line.add_theme_font_size_override("font_size", 22)
+	_line.autowrap_mode = TextServer.AUTOWRAP_WORD
+	box.add_child(_line)
+	_replies = VBoxContainer.new()
+	box.add_child(_replies)
+	hide()
+
+
+func open(villager: Villager) -> void:
+	speaker = villager
+	show()
+	_say(speaker.dialogue.entry(sim))
+
+
+func close() -> void:
+	if not visible:
+		return
+	hide()
+	speaker.stop_talking()
+	speaker = null
+	closed.emit()
+
+
+func line_text() -> String:
+	return _line.text
+
+
+func replies() -> Array[Button]:
+	var out: Array[Button] = []
+	for b: Button in _replies.get_children():
+		out.append(b)
+	return out
+
+
+func _say(next: String) -> void:
+	node = next
+	_name.text = speaker.dialogue.speaker
+	_line.text = speaker.dialogue.line(node)
+	for old in _replies.get_children():
+		_replies.remove_child(old)
+		old.queue_free()
+	var choices := speaker.dialogue.choices(sim, node)
+	for i in choices.size():
+		var b := Button.new()
+		b.text = "%d. %s" % [i + 1, choices[i]["text"]]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.pressed.connect(_choose.bind(choices[i]))
+		_replies.add_child(b)
+
+
+func _choose(choice: Dictionary) -> void:
+	var next := speaker.dialogue.choose(sim, choice)
+	if next == "":
+		close()
+	else:
+		_say(next)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("interact"):
+		get_viewport().set_input_as_handled()
+		close()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		var i: int = event.physical_keycode - KEY_1
+		var buttons := replies()
+		if i >= 0 and i < buttons.size():
+			get_viewport().set_input_as_handled()
+			buttons[i].pressed.emit()

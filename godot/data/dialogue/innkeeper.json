@@ -1,0 +1,35 @@
+{
+  "id": "innkeeper",
+  "name": "Bram, innkeeper",
+  "entries": [
+    { "when": [{ "flag": "road_clear" }], "node": "road_clear" },
+    { "when": [{ "flag": "refused_reeve" }, { "quest": "cold_hearth", "state": "" }], "node": "gossip" },
+    { "node": "greet" }
+  ],
+  "nodes": {
+    "greet": {
+      "line": "Bed's outside, under the sign. The room it was in has a hole where the roof likes to be.",
+      "choices": [
+        { "text": "Outside?", "to": "outside" },
+        { "text": "What's the news?", "to": "news" },
+        { "text": "Goodbye." }
+      ]
+    },
+    "outside": {
+      "line": "Fresh air, no extra charge. No charge at all, come to that, which should tell you something.",
+      "choices": [{ "text": "It does." }]
+    },
+    "news": {
+      "line": "The reeve wants wood and someone on the road wants your supper. Keep hold of one of those.",
+      "choices": [{ "text": "I'll try." }]
+    },
+    "gossip": {
+      "line": "Heard you told the reeve no. Brave, or cold-blooded, and you'll want to be the second by nightfall.",
+      "choices": [{ "text": "Word travels." }]
+    },
+    "road_clear": {
+      "line": "Road's clear, they say. I had a whole speech ready about not travelling at night.",
+      "choices": [{ "text": "Save it." }]
+    }
+  }
+}
