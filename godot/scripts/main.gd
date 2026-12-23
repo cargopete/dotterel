@@ -21,9 +21,7 @@ var _fire_nodes: Array[Node3D] = []
 var _pack_node: Node3D
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
-var _sun: DirectionalLight3D
-var _sky_mat: PanoramaSkyMaterial
-var _env: Environment
+var day_night: DayNight
 
 ## Set to an hour (0-24) to light the world for that time instead of the sim clock, for vistas.
 var lighting_hour_override := -1.0
@@ -33,9 +31,11 @@ func _ready() -> void:
 	sim = SimWorld.new()
 	sim.name = "SimWorld"
 	add_child(sim)
-	_env = ($WorldEnvironment as WorldEnvironment).environment
-	_sky_mat = _env.sky.sky_material
-	_sun = $Sun
+	day_night = DayNight.new()
+	day_night.env = ($WorldEnvironment as WorldEnvironment).environment
+	day_night.sun = $Sun
+	day_night.lanterns = $Village/Lanterns
+	add_child(day_night)
 	terrain = $Terrain
 
 	sound = Soundscape.new()
@@ -76,17 +76,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	# Sun up at 06:00, down at 18:00. Low sun is warm; the light only fades close to the horizon.
-	var hour := sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override
-	var angle := (hour - 6.0) / 12.0 * PI
-	var daylight := clampf(sin(angle) * 2.5, 0.0, 1.0)
-	var warmth := 1.0 - clampf(sin(angle) * 1.8, 0.0, 1.0)
-	_sun.rotation = Vector3(-clampf(angle, 0.05, PI - 0.05), -0.6, 0)
-	_sun.light_energy = 1.5 * daylight
-	_sun.light_color = Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.72, 0.45), warmth)
-	_sky_mat.energy_multiplier = 0.06 + 0.94 * daylight
-	_env.ambient_light_energy = 0.12 + 0.88 * daylight
-	_env.fog_light_color = Color(0.05, 0.06, 0.09).lerp(Color(0.88, 0.76, 0.64).lerp(Color(0.72, 0.78, 0.82), 1.0 - warmth), daylight)
+	day_night.show_hour(sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override)
 
 
 func _physics_process(_delta: float) -> void:

@@ -16,6 +16,9 @@ var _health: Bar
 var _stamina: Bar
 var _guard: Bar
 var _label: Label
+var _clock: Label
+var _warmth: Bar
+var _warmth_label: Label
 var _help: Label
 var _message: Label
 var _message_t := 0.0
@@ -43,6 +46,20 @@ func _ready() -> void:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		box.add_child(b)
 	_label = _make_label(box, 16)
+
+	var sky := VBoxContainer.new()
+	sky.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	sky.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	sky.offset_right = -16
+	sky.offset_top = 16
+	add_child(sky)
+	_clock = _make_label(sky, 24)
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_warmth = Bar.make(Vector2(180, 10), Color(0.9, 0.5, 0.15))
+	_warmth.size_flags_horizontal = Control.SIZE_SHRINK_END
+	sky.add_child(_warmth)
+	_warmth_label = _make_label(sky, 16)
+	_warmth_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_target_box = VBoxContainer.new()
 	_target_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -137,8 +154,14 @@ func _process(delta: float) -> void:
 	var n := sim.needs()
 	var t := sim.temperature()
 	var statuses := sim.statuses()
+	var warmth := sim.warmth()
+	var thermal := sim.thermal()
+	_clock.text = sim.clock_text()
+	_warmth.set_values(warmth)
+	_warmth.fill_colour = Color(0.9, 0.5, 0.15) if thermal == "Comfortable" or thermal == "Hot" else Color(0.35, 0.6, 0.9)
+	_warmth_label.text = "Warmth %.0f%%   %s" % [warmth * 100.0, thermal]
 	_label.text = "\n".join([
-		"%s    %.0f °C, feels %.0f °C" % [sim.clock_text(), t[0], t[1]],
+		"%.0f °C, feels %.0f °C" % [t[0], t[1]],
 		"Food %.0f%%   Drink %.0f%%   Rest %.0f%%   Blade %.0f%%" % [n[0] / 10.0, n[1] / 10.0, n[2] / 10.0, sim.weapon_durability()],
 		"Status: %s" % (", ".join(statuses) if statuses.size() > 0 else "fine"),
 		sim.inventory_text(),
