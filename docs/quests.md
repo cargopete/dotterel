@@ -35,7 +35,7 @@ errors.
 |---|---|---|
 | `talk` | `npc` | a `talk` event |
 | `kill` | `target` (`bandit`, `dummy`), `count` (default 1) | deaths in the sim, or a `kill` event |
-| `collect` | `item` (`ration`, `water`, `firewood`), `count` (default 1) | holding that many in the pouch and worn pack |
+| `collect` | `item` (any name in `rust/sim/data/items.ron`), `count` (default 1) | holding that many in the pouch and worn pack |
 | `reach` | `place` | a `reach` event |
 | `flag` | `flag` | the world flag being set |
 
@@ -61,6 +61,7 @@ errors.
 - A quest is started once. To fail one from outside, give a stage a `flag` objective leading to a
   `fail` stage.
 - Reward items that do not fit are held back and handed over when there is room.
+- Items in the `Quest` category, such as `tally book`, stay in the pouch through a defeat.
 
 ## From GDScript (`SimWorld`)
 
