@@ -1,7 +1,7 @@
 class_name Hud
 extends CanvasLayer
 
-const HELP := """WASD move   Shift sprint   Space dodge
+const HELP := """WASD move   Shift sprint   Space dodge   F jump
 LMB swing   RMB guard; raise it when he lights up to parry
 E pick up   1 eat   2 drink   C fire   G drop pack   R rest
 F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""

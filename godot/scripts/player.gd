@@ -15,6 +15,12 @@ const DODGE_COST := 15.0
 const DODGE_SPEED := 9.0
 const DODGE_TIME := 0.35
 const IFRAME_TIME := 0.25
+const JUMP_COST := 8.0
+const JUMP_SPEED := 6.5
+## A press this long before landing still jumps, and so does one this long after leaving the ground.
+const JUMP_BUFFER := 0.12
+const COYOTE_TIME := 0.1
+const AIR_STEER := 10.0
 const SWING := "player_swing"
 const GUARD_SPEED := 0.45
 ## A press this long before the player is free still counts.
@@ -60,6 +66,9 @@ var _dodge_dir := Vector3.ZERO
 var _dodge_iframes := true
 var _dodge_speed := DODGE_SPEED
 var _stun_t := 0.0
+var _air_t := 0.0
+var _jumping := false
+var _jump_buffer_t := 0.0
 var _fall: Tween
 
 
@@ -129,6 +138,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event.is_action_pressed("dodge"):
 		press("dodge")
+	elif event.is_action_pressed("jump"):
+		_jump_buffer_t = JUMP_BUFFER
 
 
 func _wish_dir() -> Vector3:
@@ -215,6 +226,8 @@ func recover() -> void:
 	_interrupt(0.0)
 	_stun_t = 0.0
 	_dodge_t = -1.0
+	_jumping = false
+	_jump_buffer_t = 0.0
 	_buffered = ""
 	_next_swing_t = 0.0
 	_guard_rest = 99.0
@@ -245,8 +258,18 @@ func start_attack() -> bool:
 	return true
 
 
+func start_jump() -> bool:
+	if _jumping or _air_t > COYOTE_TIME or _swing_t >= 0.0 or _dodge_t >= 0.0 or _stun_t > 0.0:
+		return false
+	if not sim.spend_stamina(actor_id, JUMP_COST):
+		return false
+	velocity.y = JUMP_SPEED
+	_jumping = true
+	return true
+
+
 func start_dodge(dir: Vector3) -> bool:
-	if _dodge_t >= 0.0 or (_swing_t >= 0.0 and _swing_t <= _active_end) or _stun_t > 0.0:
+	if _jumping or _dodge_t >= 0.0 or (_swing_t >= 0.0 and _swing_t <= _active_end) or _stun_t > 0.0:
 		return false
 	if not sim.spend_stamina(actor_id, DODGE_COST):
 		return false
@@ -331,7 +354,11 @@ func _physics_process(delta: float) -> void:
 	if _hitstop_t > 0.0:
 		_hitstop_t -= delta
 		return
-	if not is_on_floor():
+	if is_on_floor():
+		_air_t = 0.0
+		_jumping = false
+	else:
+		_air_t += delta
 		velocity.y -= GRAVITY * delta
 	var dir := _wish_dir()
 	_stun_t = maxf(_stun_t - delta, 0.0)
@@ -339,6 +366,8 @@ func _physics_process(delta: float) -> void:
 	_buffer_t -= delta
 	if not _buffered.is_empty() and (_buffer_t <= 0.0 or _try(_buffered)):
 		_buffered = ""
+	if _jump_buffer_t > 0.0:
+		_jump_buffer_t = 0.0 if start_jump() else _jump_buffer_t - delta
 	_update_guard(delta)
 
 	if _dodge_t >= 0.0:
@@ -347,6 +376,14 @@ func _physics_process(delta: float) -> void:
 		velocity.z = _dodge_dir.z * _dodge_speed
 		if _dodge_t >= DODGE_TIME:
 			_dodge_t = -1.0
+	elif _jumping:
+		# A jump keeps its take-off speed; the stick only bends it.
+		if dir.length() > 0.1:
+			var flat := Vector2(velocity.x, velocity.z)
+			var wish := Vector2(dir.x, dir.z) * maxf(flat.length(), WALK_SPEED * sim.modifiers()[0])
+			flat = flat.move_toward(wish, AIR_STEER * delta)
+			velocity.x = flat.x
+			velocity.z = flat.y
 	elif _swing_t >= 0.0 and _swing_t < _windup and _swing_lunge:
 		var ahead := Vector3.FORWARD.rotated(Vector3.UP, _swing_yaw) * LUNGE_SPEED
 		velocity.x = ahead.x

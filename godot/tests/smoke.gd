@@ -193,5 +193,29 @@ func _run() -> void:
 	_check(sim.save_string() == saved, "load restores the sim exactly")
 	_check(player.global_position.distance_to(before) < 0.001, "load restores the player position")
 
+	# The bandit is spawned again on load, and must not carry off a player at the world origin.
+	player.recover()
+	player.global_position = Vector3.ZERO
+	await _frames(10)
+	_check(main.save_game(path) and main.load_game(path), "save and load at the spawn")
+	await _frames(10)
+	_check(player.global_position.length() < 0.1, "loading at the spawn leaves the player there: %s" % player.global_position)
+
+	# F jumps: off the ground for a price, with no dodge or second jump until landing.
+	_check(player.is_on_floor(), "player is grounded before the jump")
+	var burnt: float = sim.vitals(player.actor_id)[4]
+	var jump := InputEventKey.new()
+	jump.physical_keycode = KEY_F
+	jump.pressed = true
+	Input.parse_input_event(jump)
+	await process_frame
+	await process_frame
+	await _frames(10)
+	_check(not player.is_on_floor() and player.global_position.y > 0.5, "F leaves the ground (y=%.2f)" % player.global_position.y)
+	_check(sim.vitals(player.actor_id)[4] > burnt, "jumping spends stamina")
+	_check(not player.start_jump() and not player.start_dodge(Vector3.RIGHT), "no second jump or dodge in the air")
+	await _frames(60)
+	_check(player.is_on_floor() and absf(player.global_position.y) < 0.1, "player lands again (y=%.3f)" % player.global_position.y)
+
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)

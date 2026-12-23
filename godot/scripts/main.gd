@@ -325,7 +325,7 @@ func _fire_mesh() -> Node3D:
 func _bind_inputs() -> void:
 	var keys := {
 		"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D,
-		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "save": KEY_F5, "load": KEY_F9,
+		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "jump": KEY_F, "save": KEY_F5, "load": KEY_F9,
 		"interact": KEY_E, "eat": KEY_1, "drink": KEY_2, "build_fire": KEY_C,
 		"drop_pack": KEY_G, "rest": KEY_R, "toggle_help": KEY_F1, "mute": KEY_M,
 	}
