@@ -5,7 +5,6 @@
 [ext_resource type="PackedScene" path="res://scenes/terrain/terrain.tscn" id="3_kek77"]
 [ext_resource type="Script" path="res://scripts/terrain.gd" id="4_4c57u"]
 [ext_resource type="PackedScene" path="res://scenes/terrain/water.tscn" id="5_efxa6"]
-[ext_resource type="Shader" path="res://shaders/water.gdshader" id="6_dg77c"]
 [ext_resource type="PackedScene" path="res://scenes/village/village.tscn" id="7_ycdy4"]
 
 [sub_resource type="PanoramaSkyMaterial" id="PanoramaSkyMaterial_w48qg"]
@@ -28,30 +27,6 @@ fog_sun_scatter = 0.15
 fog_density = 0.0035
 fog_aerial_perspective = 0.25
 
-[sub_resource type="FastNoiseLite" id="FastNoiseLite_m067l"]
-frequency = 0.03
-fractal_octaves = 3
-
-[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_xh0ar"]
-noise = SubResource("FastNoiseLite_m067l")
-seamless = true
-as_normal_map = true
-bump_strength = 6.0
-
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_mgx1b"]
-render_priority = 0
-shader = ExtResource("6_dg77c")
-shader_parameter/ripples = SubResource("NoiseTexture2D_xh0ar")
-shader_parameter/deep_colour = null
-shader_parameter/shallow_colour = null
-shader_parameter/sky_colour = null
-shader_parameter/flow = null
-
-[sub_resource type="PlaneMesh" id="PlaneMesh_h06pr"]
-size = Vector2(260, 260)
-subdivide_width = 1
-subdivide_depth = 1
-
 [node name="Main" type="Node3D" unique_id=688622070]
 script = ExtResource("1_272bh")
 
@@ -71,9 +46,5 @@ directional_shadow_max_distance = 110.0
 script = ExtResource("4_4c57u")
 
 [node name="Water" type="MeshInstance3D" parent="." unique_id=2015838226 instance=ExtResource("5_efxa6")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0)
-material_override = SubResource("ShaderMaterial_mgx1b")
-cast_shadow = 0
-mesh = SubResource("PlaneMesh_h06pr")
 
 [node name="Village" type="Node3D" parent="." unique_id=589812526 instance=ExtResource("7_ycdy4")]

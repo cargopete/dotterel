@@ -312,13 +312,13 @@ func _water_scene() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/water.gdshader")
 	var noise := FastNoiseLite.new()
-	noise.frequency = 0.03
-	noise.fractal_octaves = 3
+	noise.frequency = 0.02
+	noise.fractal_octaves = 2
 	var tex := NoiseTexture2D.new()
 	tex.noise = noise
 	tex.seamless = true
 	tex.as_normal_map = true
-	tex.bump_strength = 6.0
+	tex.bump_strength = 4.0
 	tex.width = 512
 	tex.height = 512
 	mat.set_shader_parameter("ripples", tex)
