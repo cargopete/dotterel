@@ -87,8 +87,8 @@ static func _library() -> AnimationLibrary:
 		[0.0, still, still, one], [0.3, still, Vector3(0.12, -0.55, 0), one],
 		[0.55, Vector3(0, -0.05, -0.15), Vector3(-0.25, 0.6, 0), one], [1.0, still, still, one]])
 	_clip(lib, &"dodge", false, [
-		[0.0, still, still, one], [0.1, Vector3(0, -0.05, 0), Vector3(-0.6, 0, 0), Vector3(1.1, 0.7, 1.1)],
-		[0.25, Vector3(0, -0.05, 0), Vector3(-0.8, 0, 0), Vector3(1.12, 0.65, 1.12)], [0.35, still, still, one]])
+		[0.0, still, still, one], [0.1, Vector3(0, -0.02, 0), Vector3(-0.4, 0, 0), Vector3(1.08, 0.8, 1.08)],
+		[0.25, Vector3(0, -0.02, 0), Vector3(-0.5, 0, 0), Vector3(1.1, 0.75, 1.1)], [0.35, still, still, one]])
 	_clip(lib, &"hit", false, [
 		[0.0, still, still, one], [0.08, Vector3(0, 0, 0.14), Vector3(0.35, 0, 0.12), one], [0.35, still, still, one]])
 	_clip(lib, &"death", false, [
