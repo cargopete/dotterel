@@ -261,30 +261,19 @@ impl Inventory {
         self.weight() > self.capacity() + WEIGHT_SLACK
     }
 
-    /// Fills the pouch, then the pack. While there is any room left at all, one last load may
-    /// go over the limit (see `overloaded`); at or over it nothing more can be taken.
+    /// Fills the pouch, then the pack. While the total is under capacity, one last load may go
+    /// over the limit (see `overloaded`); at or over it nothing more can be taken.
     pub fn add(&mut self, id: ItemId, n: u32) -> bool {
+        if self.weight() + WEIGHT_SLACK >= self.capacity() {
+            return false;
+        }
         let w = item(id).weight * n as f32;
-        if self.pouch.weight() + w <= POUCH_CAPACITY + WEIGHT_SLACK {
-            self.pouch.add(id, n);
-            return true;
-        }
-        let room = self.weight() + WEIGHT_SLACK < self.capacity();
+        let pouch_fits = self.pouch.weight() + w <= POUCH_CAPACITY + WEIGHT_SLACK;
         match self.worn_mut() {
-            Some(p) if p.contents.weight() + w <= pack(p.id).capacity + WEIGHT_SLACK => {
-                p.contents.add(id, n);
-                true
-            }
-            Some(p) if room => {
-                p.contents.add(id, n);
-                true
-            }
-            None if room => {
-                self.pouch.add(id, n);
-                true
-            }
-            _ => false,
+            Some(p) if !pouch_fits => p.contents.add(id, n),
+            _ => self.pouch.add(id, n),
         }
+        true
     }
 
     /// Takes from one container only, for throwing things away from the inventory panel.
@@ -450,5 +439,16 @@ mod tests {
         let size = item(ItemId::Ration).stack;
         c.add(ItemId::Ration, size + 2);
         assert_eq!(c.stacks(), [(ItemId::Ration, size), (ItemId::Ration, 2)]);
+    }
+
+    #[test]
+    fn an_overloaded_player_takes_nothing_into_a_half_empty_pouch() {
+        let mut inv = Inventory::starting();
+        while inv.add(ItemId::Waterskin, 1) {}
+        assert!(inv.overloaded());
+        inv.pouch = Container::default();
+        inv.pack.as_mut().unwrap().contents.add(ItemId::Water, 5);
+        assert!(inv.weight() >= inv.capacity());
+        assert!(!inv.add(ItemId::Herbs, 1));
     }
 }
