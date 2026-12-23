@@ -375,3 +375,124 @@ fn rejects_bad_takes() {
     assert!(p.contains("unknown item 'gem'"), "{p}");
     assert!(p.contains("takes zero 'water'"), "{p}");
 }
+
+const TALLY: &str = include_str!("../../../../godot/data/quests/reeves_tally.json");
+
+/// Saves, loads into a fresh sim and loads the definitions again, as a restarted game does.
+fn reload(sim: &Sim) -> Sim {
+    let mut loaded = save::from_str(&save::to_string(sim).unwrap()).unwrap();
+    loaded.load_quests(TALLY).unwrap();
+    assert_eq!(loaded.journal, sim.journal);
+    assert_eq!(loaded.inventory, sim.inventory);
+    assert_eq!(loaded.active_objectives(), sim.active_objectives());
+    loaded
+}
+
+fn tally_stage(sim: &Sim) -> &str {
+    &sim.journal.quests["reeves_tally"].stage
+}
+
+/// Checks the stage, then optionally loses a fight there, and goes through a save either way.
+fn arrive(mut sim: Sim, stage: &str, defeated: bool) -> Sim {
+    assert_eq!(tally_stage(&sim), stage);
+    if defeated {
+        sim.defeat();
+        sim.tick(0.1);
+        assert_eq!(tally_stage(&sim), stage, "a defeat moves nothing on");
+        assert!(sim.inventory.pick_up_pack([0.0; 3]));
+    }
+    let mut sim = reload(&sim);
+    sim.tick(0.1);
+    assert_eq!(tally_stage(&sim), stage);
+    sim
+}
+
+fn kill_a_bandit(sim: &mut Sim) {
+    let b = sim.spawn(ActorKind::Bandit);
+    sim.apply_hit(b, 1000.0, 0.0).unwrap();
+}
+
+/// The whole chain, saved and loaded at every stage.
+fn play_tally(fight: bool, keep: bool, defeated: bool) {
+    let mut sim = Sim::default();
+    sim.spawn(ActorKind::Player);
+    sim.load_quests(TALLY).unwrap();
+    sim.start_quest("reeves_tally").unwrap();
+    let mut sim = arrive(sim, "ask", defeated);
+    sim.report_event(Event::Talk("innkeeper"));
+    let mut sim = arrive(sim, "search", defeated);
+    sim.report_event(Event::Reach("bandit_camp"));
+    let mut sim = arrive(sim, "camp", defeated);
+    if fight {
+        kill_a_bandit(&mut sim);
+    } else {
+        sim.report_event(Event::Reach("bandit_chest"));
+    }
+    let mut sim = arrive(sim, "found", defeated);
+    assert_eq!(sim.inventory.count(ItemId::TallyBook), 1);
+    let stew = sim.inventory.count(ItemId::Stew);
+    let choice = if keep {
+        "tally_keep"
+    } else {
+        "tally_give_reeve"
+    };
+    sim.report_event(Event::SetFlag(choice, true));
+    let end = if keep { "kept" } else { "returned" };
+    let sim = arrive(sim, end, defeated);
+
+    let j = &sim.journal;
+    assert_eq!(j.quests["reeves_tally"].status, QuestStatus::Completed);
+    assert_eq!(j.flags.contains("tally_kept"), keep);
+    assert_eq!(j.flags.contains("tally_returned"), !keep);
+    assert_eq!(j.coin, if keep { 0 } else { 15 });
+    assert_eq!(sim.inventory.count(ItemId::TallyBook), u32::from(keep));
+    if keep && !defeated {
+        assert_eq!(sim.inventory.count(ItemId::Stew), stew + 2);
+        assert!(j.owed.is_empty());
+    }
+}
+
+#[test]
+fn the_tally_plays_through_both_branches() {
+    for fight in [false, true] {
+        for keep in [false, true] {
+            play_tally(fight, keep, false);
+        }
+    }
+}
+
+#[test]
+fn the_tally_survives_a_defeat_at_every_stage() {
+    for fight in [false, true] {
+        for keep in [false, true] {
+            play_tally(fight, keep, true);
+        }
+    }
+}
+
+/// With the pouch full the book goes in the pack, which a defeat leaves on the ground.
+#[test]
+fn a_book_in_a_dropped_pack_waits_for_the_pack() {
+    for (choice, end) in [("tally_give_reeve", "returned"), ("tally_keep", "kept")] {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        sim.load_quests(TALLY).unwrap();
+        // 2 kg of starting pouch and three bundles fill its 5 kg.
+        for pickup in 0..3 {
+            assert!(sim.pick_up(pickup, ItemId::Firewood));
+        }
+        sim.start_quest("reeves_tally").unwrap();
+        sim.report_event(Event::Talk("innkeeper"));
+        sim.report_event(Event::Reach("bandit_camp"));
+        sim.report_event(Event::Reach("bandit_chest"));
+        assert_eq!(sim.inventory.pouch.count(ItemId::TallyBook), 0);
+        sim.defeat();
+        sim.report_event(Event::SetFlag(choice, true));
+        let mut sim = reload(&sim);
+        sim.tick(0.1);
+        assert_eq!(tally_stage(&sim), "found", "{choice}: out of reach");
+        assert!(sim.inventory.pick_up_pack([0.0; 3]));
+        sim.tick(0.1);
+        assert_eq!(tally_stage(&sim), end);
+    }
+}

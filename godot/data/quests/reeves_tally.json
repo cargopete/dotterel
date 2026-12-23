@@ -1,0 +1,59 @@
+{
+  "id": "reeves_tally",
+  "title": "The Reeve's Tally",
+  "start": "ask",
+  "stages": [
+    {
+      "id": "ask",
+      "text": "Bram has something to say about the reeve's cart, quietly.",
+      "objectives": [
+        { "id": "bram", "type": "talk", "npc": "innkeeper", "text": "Hear Bram out" }
+      ],
+      "next": [{ "to": "search" }]
+    },
+    {
+      "id": "search",
+      "text": "The man on the road took the reeve's tally book off the cart. Bram says he sleeps north-east of the village.",
+      "objectives": [
+        { "id": "camp", "type": "reach", "place": "bandit_camp", "text": "Find the bandit camp" }
+      ],
+      "next": [{ "to": "camp" }]
+    },
+    {
+      "id": "camp",
+      "text": "The book is here somewhere. Put the man down, or go through his chest while his back is turned.",
+      "mode": "any",
+      "objectives": [
+        { "id": "fight", "type": "kill", "target": "bandit", "text": "Kill the bandit" },
+        { "id": "lift", "type": "reach", "place": "bandit_chest", "text": "Search the chest" }
+      ],
+      "next": [{ "to": "found" }]
+    },
+    {
+      "id": "found",
+      "text": "You have the tally book. The reeve wants it back, and Bram would rather it was never seen again.",
+      "mode": "any",
+      "objectives": [
+        { "id": "give", "type": "flag", "flag": "tally_give_reeve", "text": "Return the book to the reeve" },
+        { "id": "keep", "type": "flag", "flag": "tally_keep", "text": "Or tell Bram you are keeping it" }
+      ],
+      "next": [
+        { "to": "returned", "when": [{ "type": "done", "objective": "give" }], "takes": { "tally book": 1 } },
+        { "to": "kept", "when": [{ "type": "done", "objective": "keep" }, { "type": "item", "item": "tally book" }] }
+      ],
+      "rewards": { "items": { "tally book": 1 } }
+    },
+    {
+      "id": "returned",
+      "text": "The reeve has the book back, and every debt in it.",
+      "outcome": "complete",
+      "rewards": { "coin": 15, "flags": ["tally_returned"] }
+    },
+    {
+      "id": "kept",
+      "text": "The book stays in your pack. Bram's slate has never looked so clean.",
+      "outcome": "complete",
+      "rewards": { "items": { "stew": 2 }, "flags": ["tally_kept"] }
+    }
+  ]
+}
