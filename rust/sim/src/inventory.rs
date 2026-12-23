@@ -5,19 +5,50 @@ use serde::{Deserialize, Serialize};
 
 pub const POUCH_CAPACITY: f32 = 5.0;
 pub const PICKUP_RANGE: f32 = 2.0;
+// Weights are sums of f32s such as 0.1 and 0.2, so limits are compared with a little give.
+const WEIGHT_SLACK: f32 = 0.001;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ItemId {
     Ration,
     Water,
     Firewood,
+    Herbs,
+    Berries,
+    Waterskin,
 }
 
 impl ItemId {
-    pub const ALL: [ItemId; 3] = [ItemId::Ration, ItemId::Water, ItemId::Firewood];
+    pub const ALL: [ItemId; 6] = [
+        ItemId::Ration,
+        ItemId::Water,
+        ItemId::Firewood,
+        ItemId::Herbs,
+        ItemId::Berries,
+        ItemId::Waterskin,
+    ];
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|id| item(*id).name == s)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum Category {
+    Food,
+    Drink,
+    Medicine,
+    Material,
+}
+
+impl Category {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Category::Food => "food",
+            Category::Drink => "drink",
+            Category::Medicine => "medicine",
+            Category::Material => "material",
+        }
     }
 }
 
@@ -26,8 +57,18 @@ pub struct ItemDef {
     pub id: ItemId,
     pub name: String,
     pub weight: f32,
+    /// Most of this item that one inventory row holds.
+    pub stack: u32,
+    pub category: Category,
     pub food: f32,
     pub drink: f32,
+    pub heal: f32,
+}
+
+impl ItemDef {
+    pub fn usable(&self) -> bool {
+        self.food > 0.0 || self.drink > 0.0 || self.heal > 0.0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +90,7 @@ pub struct PackDef {
     pub capacity: f32,
     pub dodge: DodgePenalty,
     pub move_speed: f32,
+    pub stamina_regen: f32,
 }
 
 // Validated by `tests::every_id_has_one_def`; a bad file fails the build's tests, not the player.
@@ -90,11 +132,25 @@ impl Container {
         self.items.get(&id).copied().unwrap_or(0)
     }
 
-    fn add(&mut self, id: ItemId, n: u32) {
+    /// The contents as inventory rows, none larger than the item's stack size.
+    pub fn stacks(&self) -> Vec<(ItemId, u32)> {
+        let mut rows = Vec::new();
+        for (&id, &count) in &self.items {
+            let size = item(id).stack;
+            let mut left = count;
+            while left > 0 {
+                rows.push((id, left.min(size)));
+                left -= left.min(size);
+            }
+        }
+        rows
+    }
+
+    pub(crate) fn add(&mut self, id: ItemId, n: u32) {
         *self.items.entry(id).or_default() += n;
     }
 
-    fn take(&mut self, id: ItemId, n: u32) {
+    pub(crate) fn take(&mut self, id: ItemId, n: u32) {
         let left = self.count(id) - n;
         if left == 0 {
             self.items.remove(&id);
@@ -128,6 +184,23 @@ pub struct Backpack {
     pub id: PackId,
     pub contents: Container,
     pub place: PackPlace,
+}
+
+/// Loose items lying in the world: a dead bandit's things, or what the player threw down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LootBag {
+    pub position: [f32; 3],
+    pub contents: Container,
+}
+
+impl LootBag {
+    pub fn bandit(position: [f32; 3]) -> Self {
+        let mut contents = Container::default();
+        contents.add(ItemId::Ration, 2);
+        contents.add(ItemId::Water, 1);
+        contents.add(ItemId::Herbs, 2);
+        Self { position, contents }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -175,15 +248,44 @@ impl Inventory {
         self.pouch.count(id) + self.worn().map_or(0, |p| p.contents.count(id))
     }
 
+    /// Weight on the player: the pouch and a worn pack.
+    pub fn weight(&self) -> f32 {
+        self.pouch.weight() + self.worn().map_or(0.0, |p| p.contents.weight())
+    }
+
+    pub fn capacity(&self) -> f32 {
+        POUCH_CAPACITY + self.worn().map_or(0.0, |p| pack(p.id).capacity)
+    }
+
+    pub fn overloaded(&self) -> bool {
+        self.weight() > self.capacity() + WEIGHT_SLACK
+    }
+
+    /// Fills the pouch, then the pack. While the total is under capacity, one last load may go
+    /// over the limit (see `overloaded`); at or over it nothing more can be taken.
     pub fn add(&mut self, id: ItemId, n: u32) -> bool {
-        let w = item(id).weight * n as f32;
-        if self.pouch.weight() + w <= POUCH_CAPACITY {
-            self.pouch.add(id, n);
-            return true;
+        if self.weight() + WEIGHT_SLACK >= self.capacity() {
+            return false;
         }
+        let w = item(id).weight * n as f32;
+        let pouch_fits = self.pouch.weight() + w <= POUCH_CAPACITY + WEIGHT_SLACK;
         match self.worn_mut() {
-            Some(p) if p.contents.weight() + w <= pack(p.id).capacity => {
-                p.contents.add(id, n);
+            Some(p) if !pouch_fits => p.contents.add(id, n),
+            _ => self.pouch.add(id, n),
+        }
+        true
+    }
+
+    /// Takes from one container only, for throwing things away from the inventory panel.
+    pub fn remove_from(&mut self, from_pack: bool, id: ItemId, n: u32) -> bool {
+        let container = if from_pack {
+            self.worn_mut().map(|p| &mut p.contents)
+        } else {
+            Some(&mut self.pouch)
+        };
+        match container {
+            Some(c) if c.count(id) >= n => {
+                c.take(id, n);
                 true
             }
             _ => false,
@@ -302,5 +404,51 @@ mod tests {
         inv.drop_pack([0.0; 3]);
         assert!(inv.add(ItemId::Water, 3));
         assert!(!inv.add(ItemId::Water, 1), "pouch is at its 5 kg");
+    }
+
+    #[test]
+    fn the_last_load_may_overload_then_nothing_more_fits() {
+        let mut inv = Inventory::starting();
+        inv.drop_pack([0.0; 3]);
+        assert_eq!((inv.weight(), inv.capacity()), (2.0, POUCH_CAPACITY));
+        assert!(inv.add(ItemId::Waterskin, 1));
+        assert!(!inv.overloaded());
+        assert!(inv.add(ItemId::Water, 1), "4.5 kg still leaves room");
+        assert!(inv.add(ItemId::Waterskin, 1), "one over the limit");
+        assert!(inv.overloaded());
+        assert!(!inv.add(ItemId::Herbs, 1), "nothing more once over");
+        assert!(inv.pick_up_pack([0.0; 3]));
+        assert!(!inv.overloaded(), "the pack's capacity counts again");
+    }
+
+    #[test]
+    fn many_light_items_fill_exactly() {
+        let mut inv = Inventory::starting();
+        inv.drop_pack([0.0; 3]);
+        inv.pouch = Container::default();
+        for _ in 0..50 {
+            assert!(inv.add(ItemId::Herbs, 1));
+        }
+        assert!(!inv.overloaded());
+        assert!(!inv.add(ItemId::Herbs, 1));
+    }
+
+    #[test]
+    fn rows_split_at_the_stack_size() {
+        let mut c = Container::default();
+        let size = item(ItemId::Ration).stack;
+        c.add(ItemId::Ration, size + 2);
+        assert_eq!(c.stacks(), [(ItemId::Ration, size), (ItemId::Ration, 2)]);
+    }
+
+    #[test]
+    fn an_overloaded_player_takes_nothing_into_a_half_empty_pouch() {
+        let mut inv = Inventory::starting();
+        while inv.add(ItemId::Waterskin, 1) {}
+        assert!(inv.overloaded());
+        inv.pouch = Container::default();
+        inv.pack.as_mut().unwrap().contents.add(ItemId::Water, 5);
+        assert!(inv.weight() >= inv.capacity());
+        assert!(!inv.add(ItemId::Herbs, 1));
     }
 }

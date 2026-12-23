@@ -1,7 +1,7 @@
 use godot::prelude::*;
 use sim::attacks::{self, AttackId};
 use sim::combat::{Defence, GUARD_MAX};
-use sim::inventory::ItemId;
+use sim::inventory::{ItemId, item};
 use sim::rest::RestPlan;
 use sim::temperature::WARMTH_MAX;
 use sim::{ActorId, ActorKind, HitOutcome, Sim};
@@ -150,6 +150,73 @@ impl SimWorld {
     #[func]
     fn consume(&mut self, item: GString) -> bool {
         item_id(&item).is_some_and(|i| self.sim.consume(i))
+    }
+
+    /// Takes what can be carried from a bag within reach, as "2 ration" strings.
+    #[func]
+    fn loot(&mut self, bag: i64) -> PackedStringArray {
+        let Ok(bag) = u32::try_from(bag) else {
+            return PackedStringArray::new();
+        };
+        self.sim
+            .loot_bag(bag)
+            .into_iter()
+            .map(|(i, n)| GString::from(&format!("{n} {}", item(i).name)))
+            .collect()
+    }
+
+    #[func]
+    fn bag_ids(&self) -> PackedInt64Array {
+        self.sim.loot.keys().map(|i| i64::from(*i)).collect()
+    }
+
+    #[func]
+    fn bag_position(&self, bag: i64) -> Vector3 {
+        u32::try_from(bag)
+            .ok()
+            .and_then(|b| self.sim.loot.get(&b))
+            .map_or(Vector3::ZERO, |b| v3(b.position))
+    }
+
+    #[func]
+    fn drop_item(&mut self, from_pack: bool, item: GString, count: i64) -> bool {
+        let Ok(count) = u32::try_from(count) else {
+            return false;
+        };
+        item_id(&item).is_some_and(|i| self.sim.drop_item(from_pack, i, count))
+    }
+
+    /// Inventory rows of the pouch, or of the pack if it is worn.
+    #[func]
+    fn stacks(&self, from_pack: bool) -> Array<VarDictionary> {
+        let inv = &self.sim.inventory;
+        let container = if from_pack {
+            inv.worn().map(|p| &p.contents)
+        } else {
+            Some(&inv.pouch)
+        };
+        container
+            .map(|c| c.stacks())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(i, n)| {
+                let def = item(i);
+                vdict! {
+                    "name" => def.name.as_str(),
+                    "count" => n,
+                    "weight" => def.weight * n as f32,
+                    "category" => def.category.as_str(),
+                    "usable" => def.usable(),
+                }
+            })
+            .collect()
+    }
+
+    /// [weight carried, capacity]
+    #[func]
+    fn carry(&self) -> PackedFloat32Array {
+        let inv = &self.sim.inventory;
+        [inv.weight(), inv.capacity()].into_iter().collect()
     }
 
     #[func]

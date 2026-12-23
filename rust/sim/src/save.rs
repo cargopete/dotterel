@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sim;
 use crate::clock::WorldClock;
-use crate::inventory::Inventory;
+use crate::inventory::{Inventory, LootBag};
 use crate::needs::Needs;
 use crate::rng::Rng;
 use crate::temperature::WARMTH_MAX;
@@ -47,6 +47,9 @@ struct SaveV2 {
     /// Added after V2 shipped, so older V2 saves load warm.
     #[serde(default = "full_warmth")]
     warmth: f32,
+    /// Absent from saves made before looting.
+    #[serde(default)]
+    loot: BTreeMap<u32, LootBag>,
 }
 
 fn full_warmth() -> f32 {
@@ -66,6 +69,7 @@ impl From<SaveV1> for SaveV2 {
             weapon_durability: WEAPON_MAX,
             rng: Rng::default(),
             warmth: WARMTH_MAX,
+            loot: BTreeMap::new(),
         }
     }
 }
@@ -82,6 +86,7 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
         weapon_durability: sim.weapon_durability,
         rng: sim.rng,
         warmth: sim.warmth,
+        loot: sim.loot.clone(),
     });
     Ok(ron::ser::to_string_pretty(
         &file,
@@ -105,6 +110,7 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
         weapon_durability: v.weapon_durability,
         rng: v.rng,
         warmth: v.warmth,
+        loot: v.loot,
         ..Sim::default()
     })
 }
@@ -128,6 +134,7 @@ mod tests {
         sim.pick_up(3, ItemId::Firewood);
         sim.inventory.drop_pack([1.0, 2.0, 3.0]);
         sim.rng.next_u64();
+        sim.drop_item(false, ItemId::Water, 1);
         for _ in 0..50 {
             sim.tick(0.1);
         }
@@ -172,6 +179,18 @@ mod tests {
             .join("\n");
         assert_ne!(old, text);
         assert_eq!(from_str(&old).unwrap().warmth, WARMTH_MAX);
+    }
+
+    #[test]
+    fn saves_from_before_looting_still_load() {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        let new = to_string(&sim).unwrap();
+        let old = new.replace("    loot: {},\n", "");
+        assert_ne!(old, new);
+        let loaded = from_str(&old).unwrap();
+        assert!(loaded.loot.is_empty());
+        assert_eq!(loaded.inventory, sim.inventory);
     }
 
     #[test]
