@@ -1,3 +1,4 @@
+use crate::food::Effect;
 use crate::inventory::{DodgePenalty, Inventory, pack};
 use crate::needs::Needs;
 use crate::temperature::Thermal;
@@ -90,6 +91,20 @@ pub fn player(needs: &Needs, thermal: Thermal, inv: &Inventory) -> Modifiers {
         m.statuses.push("Overloaded");
     }
     m
+}
+
+/// Folds in what the last meals left behind. `Warmed` also raises the felt temperature.
+pub fn apply(m: &mut Modifiers, effect: Effect) {
+    match effect {
+        Effect::Warmed => {}
+        Effect::Invigorated => m.stamina_regen *= 1.25,
+        Effect::Sick => {
+            m.stamina_regen *= 0.5;
+            m.food_drain *= 1.5;
+            m.drink_drain *= 1.5;
+        }
+    }
+    m.statuses.push(effect.as_str());
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ pub const DAILY_SWING_C: f32 = 9.0;
 /// Exaggerated lapse rate so a 15 m hill is noticeably colder at night.
 pub const LAPSE_C_PER_M: f32 = 0.3;
 pub const FIRE_WARMTH_C: f32 = 15.0;
+/// Warmer than this is `Hot`.
+pub const HOT_C: f32 = 28.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thermal {
@@ -35,7 +37,7 @@ pub fn thermal(felt: f32) -> Thermal {
     match felt {
         t if t < 0.0 => Thermal::Freezing,
         t if t < 6.0 => Thermal::Cold,
-        t if t > 28.0 => Thermal::Hot,
+        t if t > HOT_C => Thermal::Hot,
         _ => Thermal::Comfortable,
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cargo tests, the gdext build, then the headless Godot smoke, fight, movement and loot tests.
+# cargo tests, the gdext build, then the headless Godot smoke, fight, movement, loot and cooking tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Keep Godot's user:// data (saves written by the smoke test) inside the checkout, so the
@@ -23,3 +23,4 @@ run -s res://tests/smoke.gd
 run --fixed-fps 60 -s res://tests/fight.gd
 run --fixed-fps 60 -s res://tests/movement.gd
 run --fixed-fps 60 -s res://tests/loot.gd
+run --fixed-fps 60 -s res://tests/cooking.gd

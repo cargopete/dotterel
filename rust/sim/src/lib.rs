@@ -3,6 +3,7 @@
 pub mod attacks;
 pub mod clock;
 pub mod combat;
+pub mod food;
 pub mod inventory;
 pub mod modifiers;
 pub mod needs;

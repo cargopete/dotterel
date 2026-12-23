@@ -15,6 +15,11 @@ const BRIDGE_PICKUPS := [
 	["water skin", 3.6, 16.0],
 	["berries", -3.8, 32.5],
 	["ration", 4.2, 33.0],
+	["raw meat", -5.0, 3.0],
+	["raw meat", -7.5, 3.0],
+	["berries", -5.0, 5.5],
+	["berries", -7.5, 5.5],
+	["bread", -5.0, 8.0],
 ]
 
 var sim: SimWorld
@@ -24,6 +29,7 @@ var dummy: Dummy
 var hud: Hud
 var rest_menu: RestMenu
 var inventory_panel: InventoryPanel
+var cook_menu: CookMenu
 var sound: Soundscape
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
@@ -92,10 +98,16 @@ func _ready() -> void:
 	inventory_panel.can_open = func(): return player.controls_enabled
 	inventory_panel.opened.connect(_take_controls)
 	inventory_panel.closed.connect(_on_menu_closed)
-	inventory_panel.used.connect(func(item): hud.flash("You use the %s." % item))
+	inventory_panel.used.connect(_flash_eaten)
 	inventory_panel.thrown.connect(func(item): hud.flash("You drop the %s." % item))
 	inventory_panel.pack_drop_requested.connect(_on_panel_pack_drop)
 	add_child(inventory_panel)
+
+	cook_menu = CookMenu.new()
+	cook_menu.sim = sim
+	cook_menu.cooked.connect(_on_cooked)
+	cook_menu.closed.connect(_on_menu_closed)
+	add_child(cook_menu)
 
 
 func _process(_delta: float) -> void:
@@ -134,9 +146,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("interact"):
 		interact()
 	elif event.is_action_pressed("eat"):
-		hud.flash("You eat a ration." if sim.consume("ration") else "Nothing to eat within reach.")
+		eat(sim.best_food(), "Nothing fit to eat within reach.")
 	elif event.is_action_pressed("drink"):
-		hud.flash("You drink." if sim.consume("water") or sim.consume("water skin") else "Nothing to drink within reach.")
+		drink()
 	elif event.is_action_pressed("build_fire"):
 		hud.flash("You build a fire." if sim.build_fire() else "A fire takes two firewood, within reach.")
 	elif event.is_action_pressed("drop_pack"):
@@ -146,6 +158,47 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.flash("Sound off." if sound.toggle_mute() else "Sound on.")
 	elif event.is_action_pressed("rest"):
 		open_rest()
+
+
+## Eats or drinks one of `item`; "" means there is nothing suitable.
+func eat(item: String, otherwise: String) -> void:
+	var result := sim.eat(item) if item != "" else ""
+	if result == "":
+		hud.flash(otherwise)
+	else:
+		_flash_eaten(item, result)
+
+
+## Water first, then the water skin.
+func drink() -> void:
+	for item: String in ["water", "water skin"]:
+		var result := sim.eat(item)
+		if result != "":
+			_flash_eaten(item, result)
+			return
+	hud.flash("Nothing to drink within reach.")
+
+
+func _flash_eaten(item: String, result: String) -> void:
+	var verb := "drink" if item.begins_with("water") else "use" if item == "herbs" else "eat"
+	var text := "You %s the %s." % [verb, item]
+	if result.begins_with("stale"):
+		text += " It has gone stale."
+	elif result.begins_with("spoiled"):
+		text += " It had spoiled."
+	if result.ends_with("+sick"):
+		text += " You feel sick."
+	hud.flash(text)
+
+
+func open_cooking() -> void:
+	_take_controls()
+	cook_menu.open()
+
+
+func _on_cooked(item: String) -> void:
+	sound.cue("pickup", player.global_position)
+	hud.flash("You cook %s." % item)
 
 
 func drop_pack() -> bool:
@@ -170,7 +223,7 @@ func _on_panel_pack_drop() -> void:
 	inventory_panel.refresh()
 
 
-## The pack first, then a bag, then whatever else lies within reach.
+## The pack first, then a bag, then whatever else lies within reach, then cooking at a fire.
 func interact() -> void:
 	if take_pack():
 		return
@@ -196,6 +249,8 @@ func interact() -> void:
 		else:
 			hud.flash("No room for it.")
 		return
+	if sim.near_fire():
+		open_cooking()
 
 
 func open_rest() -> void:
@@ -252,6 +307,7 @@ func _on_defeated() -> void:
 		return
 	_defeat_handled = true
 	inventory_panel.close()
+	cook_menu.close()
 	sim.defeat()
 	for b in bandits:
 		if b.get_meta("ambush", false):
@@ -371,6 +427,11 @@ func _item_mesh(item: String) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mat := StandardMaterial3D.new()
 	match item:
+		"raw meat", "bread":
+			var m := BoxMesh.new()
+			m.size = Vector3(0.34, 0.16, 0.22)
+			node.mesh = m
+			mat.albedo_color = Color(0.7, 0.22, 0.2) if item == "raw meat" else Color(0.82, 0.6, 0.28)
 		"herbs":
 			var m := CylinderMesh.new()
 			m.top_radius = 0.28

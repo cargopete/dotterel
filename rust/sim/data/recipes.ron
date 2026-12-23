@@ -1,0 +1,4 @@
+[
+    (output: CookedMeat, inputs: [(RawMeat, 1)], minutes: 30),
+    (output: Stew, inputs: [(RawMeat, 1), (Berries, 2), (Water, 1)], minutes: 60),
+]

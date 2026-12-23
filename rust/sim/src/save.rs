@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sim;
 use crate::clock::WorldClock;
+use crate::food::Effect;
 use crate::inventory::{Inventory, LootBag};
 use crate::needs::Needs;
 use crate::rng::Rng;
@@ -21,7 +22,7 @@ pub enum SaveError {
 #[derive(Serialize, Deserialize)]
 enum SaveFile {
     V1(SaveV1),
-    V2(SaveV2),
+    V2(Box<SaveV2>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,6 +47,9 @@ struct SaveV2 {
     /// Absent from saves made before looting.
     #[serde(default)]
     loot: BTreeMap<u32, LootBag>,
+    /// Absent while there is no buff or sickness, and from older saves.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    effects: BTreeMap<Effect, u64>,
 }
 
 impl From<SaveV1> for SaveV2 {
@@ -61,12 +65,13 @@ impl From<SaveV1> for SaveV2 {
             weapon_durability: WEAPON_MAX,
             rng: Rng::default(),
             loot: BTreeMap::new(),
+            effects: BTreeMap::new(),
         }
     }
 }
 
 pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
-    let file = SaveFile::V2(SaveV2 {
+    let file = SaveFile::V2(Box::new(SaveV2 {
         clock: sim.clock,
         needs: sim.needs,
         actors: sim.actors.clone(),
@@ -77,7 +82,8 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
         weapon_durability: sim.weapon_durability,
         rng: sim.rng,
         loot: sim.loot.clone(),
-    });
+        effects: sim.effects.clone(),
+    }));
     Ok(ron::ser::to_string_pretty(
         &file,
         ron::ser::PrettyConfig::default(),
@@ -86,7 +92,7 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
 
 pub fn from_str(s: &str) -> Result<Sim, SaveError> {
     let v = match ron::from_str(s)? {
-        SaveFile::V1(v1) => SaveV2::from(v1),
+        SaveFile::V1(v1) => Box::new(SaveV2::from(v1)),
         SaveFile::V2(v2) => v2,
     };
     Ok(Sim {
@@ -100,6 +106,7 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
         weapon_durability: v.weapon_durability,
         rng: v.rng,
         loot: v.loot,
+        effects: v.effects,
         ..Sim::default()
     })
 }
