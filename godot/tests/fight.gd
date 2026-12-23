@@ -167,14 +167,9 @@ func _summarise(policy: String, count: int) -> void:
 
 
 func _checks() -> void:
-	# Patrol and aggro.
-	var b := await _setup(25.0, 1)
-	var from := b.global_position
-	await _frames(240)
-	_check(b.state == Bandit.State.IDLE and b.global_position.distance_to(from) > 1.0, "bandit patrols while the player is far off")
-	_check(_hp(_player.actor_id) == 100.0, "keeping your distance costs nothing")
-	b = await _setup(12.0, 1)
-	_check(await _until(func(): return b.state == Bandit.State.CHASE), "bandit notices the player inside his range")
+	await _check_patrol()
+	await _check_aggro()
+	var b: Bandit
 
 	# He spawns where the player stands without carrying the player off.
 	b = await _setup(3.0, 1)
@@ -238,6 +233,10 @@ func _checks() -> void:
 	await _until(func(): return b.state == Bandit.State.WINDUP, 1.0)
 	_check(b.state == Bandit.State.WINDUP and not _player.start_attack(), "swinging into his guard gets a riposte")
 
+	await _check_hit_window()
+	await _check_dodge()
+	await _check_ladder()
+
 	# Different play, different outcome.
 	var r := {}
 	for policy in ["passive", "mash", "parry", "dodge"]:
@@ -246,3 +245,132 @@ func _checks() -> void:
 	_check(r.passive.lost, "standing still loses")
 	_check(r.parry.won and r.dodge.won, "answering the telegraph wins")
 	_check(r.parry.health > r.mash.health + 20.0, "parrying beats mashing by a wide margin")
+
+
+## On his real beat in Hollin Bridge: a pause at each end, a steady walk between them.
+func _check_patrol() -> void:
+	var b := await _setup(25.0, 1)
+	b.home = _main._on_ground(_main.ROAMER_HOME)
+	b.global_position = b.home
+	var ends := {"home": b.home, "post": b.home + Bandit.PATROL}
+	var stops: Array[String] = []
+	var pauses: Array[int] = []
+	var still := 0
+	var stride := 0.0
+	var last := b.global_position
+	var calm := true
+	for i in 60 * 30:
+		await physics_frame
+		calm = calm and b.state == Bandit.State.IDLE
+		var moved := b.global_position - last
+		stride = maxf(stride, Vector2(moved.x, moved.z).length())
+		last = b.global_position
+		if Vector2(b.velocity.x, b.velocity.z).length() < 0.01:
+			still += 1
+		elif still > 0:
+			var here := "nowhere"
+			for end: String in ends:
+				var off: Vector3 = b.global_position - ends[end]
+				if Vector2(off.x, off.z).length() < 0.7:
+					here = end
+			stops.append(here)
+			pauses.append(still)
+			still = 0
+			if stops.size() == 3:
+				break
+	_check(calm and stops == ["post", "home", "post"], "bandit patrols between his waypoints while the player is far off: %s" % [stops])
+	var wanted := int(Bandit.PATROL_PAUSE_S * 60)
+	_check(pauses.size() == 3 and pauses.all(func(n): return absi(n - wanted) <= 3), "he pauses %.0f s at each: %s frames" % [Bandit.PATROL_PAUSE_S, pauses])
+	_check(stride < Bandit.SPEED / 60.0, "he walks his beat without jumps (longest step %.3f m)" % stride)
+	_check(_hp(_player.actor_id) == 100.0, "keeping your distance costs nothing")
+
+
+## Walking into his range, or hitting him from outside it, brings him on to attack.
+func _check_aggro() -> void:
+	var b := await _setup(10.0, 1)
+	b.home = _main._on_ground(_main.ROAMER_HOME)
+	b.global_position = b.home
+	# West of his beat, where no house stands in the way.
+	_player.global_position = _main._on_ground(b.home + Vector3(-24, 0, 0)) + Vector3.UP * 0.05
+	await _frames(30)
+	_check(b.state == Bandit.State.IDLE, "24 m off, he has not noticed")
+	for i in 60 * 10:
+		if b.state != Bandit.State.IDLE:
+			break
+		_look_at(b)
+		Input.action_press("move_forward")
+		await physics_frame
+	Input.action_release("move_forward")
+	var gap := b.global_position.distance_to(_player.global_position)
+	_check(b.state == Bandit.State.CHASE and gap <= Bandit.AGGRO_RANGE + 0.2, "bandit notices the player walking into his range (%.1f m)" % gap)
+	_check(await _until(func(): return b.state == Bandit.State.WINDUP, 10.0), "he closes and telegraphs an attack")
+	_check(await _until(func(): return _hp(_player.actor_id) < 100.0, 3.0), "and the attack lands on a player who does nothing")
+
+	b = await _setup(20.0, 1)
+	await _frames(5)
+	_check(b.state == Bandit.State.IDLE, "20 m off is outside his range")
+	b.on_struck(_sim.apply_hit(b.actor_id, 5.0, 5.0))
+	await _frames(30)
+	_check(b.state == Bandit.State.CHASE, "being hit brings him on from outside his range")
+	_check(await _until(func(): return b.state == Bandit.State.WINDUP, 10.0), "and he attacks")
+
+
+## A swing hurts only while its hit window is open, whenever the target turns up.
+func _check_hit_window() -> void:
+	var timing := _sim.attack_timing(Player.SWING)
+	var opens := timing[0]
+	var closes := timing[0] + timing[1]
+
+	var b := await _setup(1.8, 1)
+	b.set_physics_process(false)
+	var full := _hp(b.actor_id)
+	_player.start_attack()
+	var landed := -1
+	for frame in range(1, 46):
+		await physics_frame
+		if _hp(b.actor_id) < full:
+			landed = frame
+			break
+	_check(landed >= ceili(opens * 60) and landed <= ceili(closes * 60), "no damage during the wind-up: the swing lands on frame %d, the window opens at %.2f s" % [landed, opens])
+
+	b = await _setup(10.0, 1)
+	b.set_physics_process(false)
+	full = _hp(b.actor_id)
+	_player.start_attack()
+	await _frames(ceili(closes * 60) + 2)
+	b.global_position = _player.global_position + Vector3(0, 0.05, -1.8)
+	await _frames(45)
+	_check(_hp(b.actor_id) == full, "a foe arriving after the window is not hit")
+
+
+## A dodge avoids the blow while its i-frames last, unless the pack weighs you down.
+func _check_dodge() -> void:
+	var late := ceili(Player.IFRAME_TIME * 60) + 2
+	for case: Array in [[false, 1, "dodged", 100.0], [false, late, "flinch", 80.0], [true, 1, "flinch", 80.0]]:
+		var pack: bool = case[0]
+		var b := await _setup(1.7, 1, pack)
+		b.set_physics_process(false)
+		var stamina: float = _sim.vitals(_player.actor_id)[3]
+		_player.start_dodge(Vector3.RIGHT)
+		_check(is_equal_approx(stamina - _sim.vitals(_player.actor_id)[3], Player.DODGE_COST), "a dodge costs %.0f stamina" % Player.DODGE_COST)
+		await _frames(case[1])
+		var got := [_player.receive_attack(b, Bandit.SWING), _hp(_player.actor_id)]
+		_check(got == [case[2], case[3]], "swing %d frames into a dodge, pack %s: %s" % [case[1], "on" if pack else "off", got])
+
+
+## Repeated hits stagger the bandit and then put him down.
+func _check_ladder() -> void:
+	var b := await _setup(1.8, 1)
+	b.set_physics_process(false)
+	var results: Array[String] = []
+	var states: Array[Bandit.State] = []
+	var on_struck := func(_target: Node3D, result: String):
+		results.append(result)
+		states.append(b.state)
+	_player.struck.connect(on_struck)
+	for i in 4:
+		_player.start_attack()
+		await _frames(45)
+	_player.struck.disconnect(on_struck)
+	_check(results == ["flinch", "stagger", "stagger", "knockdown"], "four swings climb the bandit's ladder: %s" % [results])
+	_check(states.slice(1) == [Bandit.State.STAGGERED, Bandit.State.STAGGERED, Bandit.State.DOWN], "he reels, then goes down: %s" % [states])
