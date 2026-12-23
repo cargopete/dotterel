@@ -201,21 +201,75 @@ func _run() -> void:
 	await _frames(10)
 	_check(player.global_position.length() < 0.1, "loading at the spawn leaves the player there: %s" % player.global_position)
 
-	# F jumps: off the ground for a price, with no dodge or second jump until landing.
+	# Space jumps: off the ground for a price, with no dodge or second jump until landing.
 	_check(player.is_on_floor(), "player is grounded before the jump")
 	var burnt: float = sim.vitals(player.actor_id)[4]
 	var jump := InputEventKey.new()
-	jump.physical_keycode = KEY_F
+	jump.physical_keycode = KEY_SPACE
 	jump.pressed = true
 	Input.parse_input_event(jump)
 	await process_frame
 	await process_frame
 	await _frames(10)
-	_check(not player.is_on_floor() and player.global_position.y > 0.5, "F leaves the ground (y=%.2f)" % player.global_position.y)
+	_check(not player.is_on_floor() and player.global_position.y > 0.5, "Space leaves the ground (y=%.2f)" % player.global_position.y)
 	_check(sim.vitals(player.actor_id)[4] > burnt, "jumping spends stamina")
 	_check(not player.start_jump() and not player.start_dodge(Vector3.RIGHT), "no second jump or dodge in the air")
 	await _frames(60)
 	_check(player.is_on_floor() and absf(player.global_position.y) < 0.1, "player lands again (y=%.3f)" % player.global_position.y)
 
+	await _check_bindings(player)
+	await _check_animations(player)
+
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
+
+
+func _key(code: Key, pressed: bool) -> void:
+	var ev := InputEventKey.new()
+	ev.physical_keycode = code
+	ev.pressed = pressed
+	Input.parse_input_event(ev)
+	await process_frame
+	await process_frame
+
+
+func _check_bindings(player: Player) -> void:
+	for code: Key in [KEY_J, KEY_F, KEY_Q, KEY_ALT]:
+		player.recover()
+		await _frames(60)
+		await _key(code, true)
+		await _frames(2)
+		var dodge := code == KEY_Q or code == KEY_ALT
+		_check(player.dodging() if dodge else player.swinging(), "%s %s" % [OS.get_keycode_string(code), "dodges" if dodge else "swings"])
+		await _key(code, false)
+	await _frames(60)
+	await _key(KEY_K, true)
+	await _frames(5)
+	_check(player.guarding(), "holding K guards")
+	await _key(KEY_K, false)
+	await _frames(5)
+	_check(not player.guarding(), "letting go of K lowers the guard")
+
+
+func _check_animations(player: Player) -> void:
+	var anim: AnimationPlayer = player.find_child("AnimationPlayer", true, false)
+	player.recover()
+	player.global_position = Vector3(0, 0.1, 6)
+	await _frames(30)
+	_check(anim.current_animation == "idle", "standing plays idle (%s)" % anim.current_animation)
+	Input.action_press("move_back")
+	await _frames(20)
+	_check(anim.current_animation == "walk", "moving plays walk (%s)" % anim.current_animation)
+	Input.action_press("sprint")
+	await _frames(20)
+	_check(anim.current_animation == "run", "sprinting plays run (%s)" % anim.current_animation)
+	Input.action_release("sprint")
+	player.start_attack()
+	await _frames(20)
+	_check(anim.current_animation == "attack", "walking does not override the attack (%s)" % anim.current_animation)
+	await _frames(60)
+	_check(anim.current_animation == "walk", "walking resumes after the attack (%s)" % anim.current_animation)
+	Input.action_release("move_back")
+	player.receive_hit(1.0, 1000.0)
+	await _frames(5)
+	_check(anim.current_animation == "hit", "a heavy blow plays hit (%s)" % anim.current_animation)

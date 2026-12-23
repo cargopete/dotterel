@@ -44,6 +44,8 @@ var _yaw: Node3D
 var _pitch: Node3D
 var _visual: Node3D
 var _sword: Node3D
+var _anim: CharAnim
+var _sprinting := false
 var _sweep: ShapeCast3D
 var _swing_t := -1.0
 var _swing_hits := {}
@@ -94,6 +96,7 @@ func _ready() -> void:
 	var model: Node3D = load("res://scenes/characters/warrior.tscn").instantiate()
 	_visual.add_child(model)
 	_sword = model.get_node("Model/Sword")
+	_anim = CharAnim.attach(_visual, [model])
 
 	_sweep = ShapeCast3D.new()
 	var box := BoxShape3D.new()
@@ -132,10 +135,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event.is_action_pressed("attack"):
-		if captured:
-			press("attack")
-		else:
+		# The first click only takes the mouse back; a key swings either way.
+		if event is InputEventMouseButton and not captured:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		else:
+			press("attack")
 	elif event.is_action_pressed("dodge"):
 		press("dodge")
 	elif event.is_action_pressed("jump"):
@@ -218,6 +222,11 @@ func _react(result: String) -> String:
 			_fall.tween_property(_visual, "rotation:x", 0.0, 0.3)
 	hurt.emit(result)
 	if result.ends_with("+dead"):
+		# The death clip is the whole fall; a knockdown tilt on top would stand the body up again.
+		if _fall:
+			_fall.kill()
+		_visual.rotation.x = 0.0
+		_anim.act(&"death")
 		defeated.emit()
 	return result
 
@@ -235,6 +244,7 @@ func recover() -> void:
 		_fall.kill()
 	_visual.rotation.x = 0.0
 	velocity = Vector3.ZERO
+	_anim.reset()
 
 
 func _interrupt(stun: float) -> void:
@@ -242,6 +252,8 @@ func _interrupt(stun: float) -> void:
 	_lower_guard()
 	_sword.rotation = Vector3.ZERO
 	_stun_t = maxf(_stun_t, stun)
+	if stun > 0.0:
+		_anim.act(&"hit", stun)
 
 
 func start_attack() -> bool:
@@ -254,6 +266,7 @@ func start_attack() -> bool:
 	_swing_t = 0.0
 	_next_swing_t = _swing_total
 	_swing_hits.clear()
+	_anim.act(&"attack", _swing_total)
 	swung.emit()
 	return true
 
@@ -282,6 +295,7 @@ func start_dodge(dir: Vector3) -> bool:
 	_dodge_iframes = m[2] > 0.5
 	_dodge_dir = dir.normalized()
 	_dodge_t = 0.0
+	_anim.act(&"dodge", DODGE_TIME)
 	dodged.emit()
 	return true
 
@@ -333,6 +347,7 @@ func _update_guard(delta: float) -> void:
 		return
 	if not guarding():
 		_end_swing()
+		_anim.cancel()
 		_guard_t = 0.0
 		_sword.rotation = Vector3(0.9, 0.9, 0.0)
 	else:
@@ -394,7 +409,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		var speed := WALK_SPEED
 		var moving := dir.length() > 0.1
-		if moving and not guarding() and Input.is_action_pressed("sprint") and sim.spend_stamina(actor_id, SPRINT_COST_PER_S * delta):
+		_sprinting = moving and not guarding() and Input.is_action_pressed("sprint") and sim.spend_stamina(actor_id, SPRINT_COST_PER_S * delta)
+		if _sprinting:
 			speed = SPRINT_SPEED
 		speed *= sim.modifiers()[0]
 		if guarding():
@@ -406,6 +422,18 @@ func _physics_process(delta: float) -> void:
 
 	_advance_swing(delta)
 	move_and_slide()
+	_animate()
+
+
+func _animate() -> void:
+	if guarding():
+		_anim.base(&"guard")
+	elif _jumping or _air_t > COYOTE_TIME:
+		_anim.base(&"jump")
+	elif Vector2(velocity.x, velocity.z).length() < 0.3:
+		_anim.base(&"idle")
+	else:
+		_anim.base(&"run" if _sprinting else &"walk")
 
 
 func _advance_swing(delta: float) -> void:

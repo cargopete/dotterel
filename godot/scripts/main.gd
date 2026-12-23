@@ -30,7 +30,6 @@ var lighting_hour_override := -1.0
 
 
 func _ready() -> void:
-	_bind_inputs()
 	sim = SimWorld.new()
 	sim.name = "SimWorld"
 	add_child(sim)
@@ -320,29 +319,3 @@ func _fire_mesh() -> Node3D:
 	light.position.y = 0.8
 	root.add_child(light)
 	return root
-
-
-func _bind_inputs() -> void:
-	var keys := {
-		"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D,
-		"sprint": KEY_SHIFT, "dodge": KEY_SPACE, "jump": KEY_F, "save": KEY_F5, "load": KEY_F9,
-		"interact": KEY_E, "eat": KEY_1, "drink": KEY_2, "build_fire": KEY_C,
-		"drop_pack": KEY_G, "rest": KEY_R, "toggle_help": KEY_F1, "mute": KEY_M,
-	}
-	for action: String in keys:
-		if InputMap.has_action(action):
-			continue
-		InputMap.add_action(action)
-		var ev := InputEventKey.new()
-		ev.physical_keycode = keys[action]
-		InputMap.action_add_event(action, ev)
-	if not InputMap.has_action("guard"):
-		InputMap.add_action("guard")
-		var right := InputEventMouseButton.new()
-		right.button_index = MOUSE_BUTTON_RIGHT
-		InputMap.action_add_event("guard", right)
-	if not InputMap.has_action("attack"):
-		InputMap.add_action("attack")
-		var click := InputEventMouseButton.new()
-		click.button_index = MOUSE_BUTTON_LEFT
-		InputMap.action_add_event("attack", click)

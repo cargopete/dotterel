@@ -47,6 +47,7 @@ var _landed := false
 var _visual: Node3D
 var _mat: StandardMaterial3D
 var _club: Node3D
+var _anim: CharAnim
 var _timing := PackedFloat32Array()
 var _stagger_s := STAGGER_S
 var _hitstop_t := 0.0
@@ -91,6 +92,7 @@ func _ready() -> void:
 	_club.position = Vector3(0.4, 1.1, 0)
 	_club.add_child(club)
 	_visual.add_child(_club)
+	_anim = CharAnim.attach(_visual, [model, _club])
 
 
 func _physics_process(delta: float) -> void:
@@ -170,6 +172,17 @@ func _physics_process(delta: float) -> void:
 	if state != State.DEAD:
 		_pose(delta)
 	move_and_slide()
+	_animate()
+
+
+func _animate() -> void:
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if state == State.GUARD:
+		_anim.base(&"guard")
+	elif speed < 0.2:
+		_anim.base(&"idle")
+	else:
+		_anim.base(&"run" if speed > SPEED * 0.7 else &"walk")
 
 
 ## Between home and a point near it, with a pause at each end.
@@ -258,6 +271,15 @@ func _enter(next: State) -> void:
 	if next != State.STRIKE:
 		_mat.albedo_color = BASE_COLOUR
 		_mat.emission_enabled = false
+	match next:
+		State.WINDUP:
+			_anim.act(&"attack", _timing[0] + _timing[1] + _timing[2])
+		State.STAGGERED:
+			_anim.act(&"hit", _stagger_s)
+		State.DOWN:
+			_anim.act(&"hit")
+		State.GUARD, State.IDLE:
+			_anim.cancel()
 	state_changed.emit(next)
 
 
@@ -287,7 +309,9 @@ func on_struck(result: String) -> void:
 	_hitstop_t = Player.HITSTOP
 	if result.ends_with("+dead"):
 		_enter(State.DEAD)
-		create_tween().tween_property(_visual, "rotation:x", -1.5, 0.4)
+		# Level out whatever lean he died in; the clip does the falling.
+		create_tween().tween_property(_visual, "rotation:x", 0.0, 0.2)
+		_anim.act(&"death")
 		collision_layer = 0
 		died.emit()
 		get_tree().create_timer(4.0).timeout.connect(queue_free)
@@ -307,5 +331,8 @@ func on_struck(result: String) -> void:
 		_:
 			if state == State.IDLE:
 				_enter(State.CHASE)
+			# A light hit does not stop a swing already under way, so it keeps its clip.
+			if state != State.WINDUP and state != State.STRIKE:
+				_anim.act(&"hit")
 	_mat.albedo_color = Color.WHITE
 	create_tween().tween_property(_mat, "albedo_color", BASE_COLOUR, 0.25)
