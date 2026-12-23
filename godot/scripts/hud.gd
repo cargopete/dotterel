@@ -3,7 +3,8 @@ extends CanvasLayer
 
 const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
 LMB, J or F swing   RMB or K guard; raise it when he lights up to parry
-E pick up   1 eat   2 drink   C fire   G drop pack   R rest
+E pick up and loot   I or Tab inventory   G pack down or up
+1 eat   2 drink   C fire   R rest
 F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
 const TARGET_RANGE := 16.0
 
