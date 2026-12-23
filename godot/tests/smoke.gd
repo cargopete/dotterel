@@ -219,6 +219,13 @@ func _run() -> void:
 
 	await _check_bindings(player)
 	await _check_animations(player)
+	await _check_jump_clip(player)
+	player.set_physics_process(false)
+	await _check_rig("player", player, player._anim)
+	player.set_physics_process(true)
+	var foe: Bandit = main.spawn_bandit(player.global_position + Vector3(8, 0.2, 0), true)
+	foe.set_physics_process(false)
+	await _check_rig("bandit", foe, foe._anim)
 
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
@@ -251,6 +258,42 @@ func _check_bindings(player: Player) -> void:
 	_check(not player.guarding(), "letting go of K lowers the guard")
 
 
+func _check_jump_clip(player: Player) -> void:
+	player.recover()
+	await _frames(60)
+	await _key(KEY_SPACE, true)
+	await _frames(12)
+	_check(player._anim.current_animation == "jump", "jumping plays jump (%s)" % player._anim.current_animation)
+	await _key(KEY_SPACE, false)
+	await _frames(60)
+
+
+## A skeleton with bones, and five clips that each pose it differently.
+func _check_rig(who: String, body: Node3D, anim: AnimationPlayer) -> void:
+	var skeletons := body.find_children("*", "Skeleton3D", true, false)
+	var bones: int = (skeletons[0] as Skeleton3D).get_bone_count() if skeletons.size() == 1 else 0
+	_check(bones > 0, "%s has a skeleton (%d bones)" % [who, bones])
+	if bones == 0:
+		return
+	var skeleton: Skeleton3D = skeletons[0]
+	var poses := {}
+	for clip: String in ["idle", "walk", "run", "jump", "attack"]:
+		anim.play(clip, 0.0)
+		anim.seek(anim.current_animation_length * 0.4, true)
+		await process_frame
+		var pose: Array[Quaternion] = []
+		for i in bones:
+			pose.append(skeleton.get_bone_pose_rotation(i))
+		_check(anim.current_animation == clip and anim.get_animation(clip).get_track_count() > 10, "%s plays a skeletal %s clip" % [who, clip])
+		for other: String in poses:
+			var apart := 0.0
+			for i in bones:
+				apart = maxf(apart, pose[i].angle_to(poses[other][i]))
+			_check(apart > 0.1, "%s: %s and %s pose the bones differently (%.2f rad)" % [who, clip, other, apart])
+		poses[clip] = pose
+	anim.play(&"idle")
+
+
 func _check_animations(player: Player) -> void:
 	var anim: AnimationPlayer = player.find_child("AnimationPlayer", true, false)
 	player.recover()
@@ -272,4 +315,11 @@ func _check_animations(player: Player) -> void:
 	Input.action_release("move_back")
 	player.receive_hit(1.0, 1000.0)
 	await _frames(5)
-	_check(anim.current_animation == "hit", "a heavy blow plays hit (%s)" % anim.current_animation)
+	_check(anim.current_animation == "knockdown", "a heavy blow knocks him down (%s)" % anim.current_animation)
+	await _frames(60)
+	_check(anim.current_animation == "getup", "and he gets up (%s)" % anim.current_animation)
+	await _frames(60)
+	_check(anim.current_animation == "idle", "to stand again (%s)" % anim.current_animation)
+	player.receive_hit(1.0, 1.0)
+	await _frames(5)
+	_check(anim.current_animation == "hit", "a light blow plays hit (%s)" % anim.current_animation)

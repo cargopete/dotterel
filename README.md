@@ -15,7 +15,7 @@ world, quests, professions and progression are in `docs/design/`.
 - `godot/` - the Godot 4.7 project: `main.tscn`, scripts for the player, bandit, terrain, HUD and
   rest menu, and the headless tests: `tests/smoke.gd`, `tests/movement.gd`, and `tests/fight.gd`, where scripted players
   fight the bandit.
-- `godot/assets/` - CC0 art (Quaternius, Poly Haven, OpenGameArt) with `CREDITS.md`; `godot/scenes/`
+- `godot/assets/` - CC0 art (Quaternius, KayKit, Poly Haven, OpenGameArt) with `CREDITS.md`; `godot/scenes/`
   holds the modular scenes (buildings, props, landmarks, terrain, village) that `main.tscn`
   instances. `godot/dev/build_scenes.gd` rebuilds them from the assets
   (`godot --headless --import && godot --headless -s res://dev/build_scenes.gd`, run in `godot/`

@@ -16,7 +16,7 @@ const DODGE_SPEED := 9.0
 const DODGE_TIME := 0.35
 const IFRAME_TIME := 0.25
 const JUMP_COST := 8.0
-const JUMP_SPEED := 6.5
+const JUMP_SPEED := 7.5
 ## A press this long before landing still jumps, and so does one this long after leaving the ground.
 const JUMP_BUFFER := 0.12
 const COYOTE_TIME := 0.1
@@ -43,7 +43,6 @@ var controls_enabled := true
 var _yaw: Node3D
 var _pitch: Node3D
 var _visual: Node3D
-var _sword: Node3D
 var _anim: CharAnim
 var _sprinting := false
 var _sweep: ShapeCast3D
@@ -71,7 +70,6 @@ var _stun_t := 0.0
 var _air_t := 0.0
 var _jumping := false
 var _jump_buffer_t := 0.0
-var _fall: Tween
 
 
 func _ready() -> void:
@@ -93,10 +91,7 @@ func _ready() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	var model: Node3D = load("res://scenes/characters/warrior.tscn").instantiate()
-	_visual.add_child(model)
-	_sword = model.get_node("Model/Sword")
-	_anim = CharAnim.attach(_visual, [model])
+	_anim = CharAnim.load_rig(_visual, "res://assets/characters/Knight.glb", "res://assets/characters/sword_1handed.gltf")
 
 	_sweep = ShapeCast3D.new()
 	var box := BoxShape3D.new()
@@ -216,16 +211,9 @@ func _react(result: String) -> String:
 			_interrupt(0.45)
 		"knockdown":
 			_interrupt(1.3)
-			_fall = create_tween()
-			_fall.tween_property(_visual, "rotation:x", 1.3, 0.2)
-			_fall.tween_interval(0.8)
-			_fall.tween_property(_visual, "rotation:x", 0.0, 0.3)
+			_anim.knockdown(1.3)
 	hurt.emit(result)
 	if result.ends_with("+dead"):
-		# The death clip is the whole fall; a knockdown tilt on top would stand the body up again.
-		if _fall:
-			_fall.kill()
-		_visual.rotation.x = 0.0
 		_anim.act(&"death")
 		defeated.emit()
 	return result
@@ -240,9 +228,6 @@ func recover() -> void:
 	_buffered = ""
 	_next_swing_t = 0.0
 	_guard_rest = 99.0
-	if _fall:
-		_fall.kill()
-	_visual.rotation.x = 0.0
 	velocity = Vector3.ZERO
 	_anim.reset()
 
@@ -250,7 +235,6 @@ func recover() -> void:
 func _interrupt(stun: float) -> void:
 	_swing_t = -1.0
 	_lower_guard()
-	_sword.rotation = Vector3.ZERO
 	_stun_t = maxf(_stun_t, stun)
 	if stun > 0.0:
 		_anim.act(&"hit", stun)
@@ -266,7 +250,7 @@ func start_attack() -> bool:
 	_swing_t = 0.0
 	_next_swing_t = _swing_total
 	_swing_hits.clear()
-	_anim.act(&"attack", _swing_total)
+	_anim.swing(&"attack", (_windup + _active_end) * 0.5, _swing_total)
 	swung.emit()
 	return true
 
@@ -295,9 +279,17 @@ func start_dodge(dir: Vector3) -> bool:
 	_dodge_iframes = m[2] > 0.5
 	_dodge_dir = dir.normalized()
 	_dodge_t = 0.0
-	_anim.act(&"dodge", DODGE_TIME)
+	_anim.act(_dodge_clip(), DODGE_TIME)
 	dodged.emit()
 	return true
+
+
+## The dodge that matches the way he is moving, seen from the way he faces.
+func _dodge_clip() -> StringName:
+	var local := _visual.global_basis.inverse() * _dodge_dir
+	if absf(local.x) > absf(local.z):
+		return &"dodge_right" if local.x > 0.0 else &"dodge_left"
+	return &"dodge" if local.z < 0.0 else &"dodge_back"
 
 
 ## The nearest living foe in reach towards `dir`, or null.
@@ -336,7 +328,6 @@ func _lower_guard() -> void:
 	if guarding():
 		_guard_t = -1.0
 		_guard_rest = 0.0
-		_sword.rotation = Vector3.ZERO
 
 
 func _update_guard(delta: float) -> void:
@@ -349,7 +340,6 @@ func _update_guard(delta: float) -> void:
 		_end_swing()
 		_anim.cancel()
 		_guard_t = 0.0
-		_sword.rotation = Vector3(0.9, 0.9, 0.0)
 	else:
 		_guard_t += delta
 	var dir := _camera_forward()
@@ -433,7 +423,7 @@ func _animate() -> void:
 	elif Vector2(velocity.x, velocity.z).length() < 0.3:
 		_anim.base(&"idle")
 	else:
-		_anim.base(&"run" if _sprinting else &"walk")
+		_anim.base(&"run" if _sprinting else &"walk", 1.2 if _sprinting else 1.6)
 
 
 func _advance_swing(delta: float) -> void:
@@ -441,20 +431,14 @@ func _advance_swing(delta: float) -> void:
 		return
 	_swing_t += delta
 	_visual.rotation.y = lerp_angle(_visual.rotation.y, _swing_yaw, minf(25.0 * delta, 1.0))
-	if _swing_t < _windup:
-		_sword.rotation.y = lerpf(0.0, -1.4, _swing_t / _windup)
-	elif _swing_t <= _active_end:
-		_sword.rotation.y = lerpf(-1.4, 1.4, (_swing_t - _windup) / (_active_end - _windup))
+	if _swing_t >= _windup and _swing_t <= _active_end:
 		_sweep_hits()
-	else:
-		_sword.rotation.y = lerpf(1.4, 0.0, clampf((_swing_t - _active_end) / (_swing_total - _active_end), 0, 1))
 	if _swing_t >= _swing_total:
 		_end_swing()
 
 
 func _end_swing() -> void:
 	_swing_t = -1.0
-	_sword.rotation = Vector3.ZERO
 
 
 func _sweep_hits() -> void:

@@ -18,6 +18,8 @@ extends Node3D
 @export var scale_range := Vector2(0.85, 1.25)
 @export var sink := 0.0
 @export var keep_vistas_clear := false
+## Gives every instance a collider on the world layer, shaped to its mesh.
+@export var solid := false
 
 
 func _ready() -> void:
@@ -64,6 +66,24 @@ func _ready() -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		add_child(mmi)
+	if solid:
+		_add_colliders(pieces, spots)
+
+
+## One convex hull per mesh, shared by all its instances. Scales are uniform, so shapes may be too.
+func _add_colliders(pieces: Array, spots: Array[Transform3D]) -> void:
+	var body := StaticBody3D.new()
+	body.name = "Colliders"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	for p: Array in pieces:
+		var hull := (p[0] as Mesh).create_convex_shape(true, false)
+		for spot in spots:
+			var col := CollisionShape3D.new()
+			col.shape = hull
+			col.transform = spot * (p[1] as Transform3D)
+			body.add_child(col)
+	add_child(body)
 
 
 func _collect(node: Node, xf: Transform3D, out: Array) -> void:
