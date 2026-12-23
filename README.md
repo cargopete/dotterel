@@ -20,7 +20,7 @@ world, quests, professions and progression are in `docs/design/`.
   instances. `godot/dev/build_scenes.gd` rebuilds them from the assets
   (`godot --headless --import && godot --headless -s res://dev/build_scenes.gd`, run in `godot/`
   after `cargo build -p gd_bridge`).
-- `tools/check.sh` - sim tests, bridge build, headless Godot smoke, fight and movement tests.
+- `tools/check.sh` - sim tests, bridge build, headless Godot smoke, fight, movement and loot tests.
 - `tools/playthrough.sh` - scripted playthrough: walk past the bandit, beat him, and lose to him.
 - `tools/gate.sh` - the Linux merge gate: all of the above plus fmt, clippy and rendered stills
   (`artifacts/vistas/`: `main.png`, `village_square.png`, `stone_bridge.png`, `overlook.png`).
