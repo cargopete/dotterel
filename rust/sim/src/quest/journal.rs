@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::def::{Condition, Mode, Objective, ObjectiveKind, Outcome, Quest, Stage};
+use super::def::{Condition, Mode, Objective, ObjectiveKind, Outcome, Quest, Stage, Transition};
 use crate::Sim;
 use crate::inventory::{Inventory, ItemId};
 
@@ -210,8 +210,15 @@ impl Sim {
         changed
     }
 
-    /// The stage an active quest moves to now, if any.
-    fn next_stage(&self, id: &str) -> Option<String> {
+    /// Whether everything a transition takes is within reach.
+    fn can_pay(&self, t: &Transition) -> bool {
+        t.takes
+            .iter()
+            .all(|(item, n)| ItemId::parse(item).is_some_and(|i| self.inventory.count(i) >= *n))
+    }
+
+    /// The transition an active quest takes now, if any.
+    fn next_step(&self, id: &str) -> Option<Transition> {
         let p = self.journal.quests.get(id)?;
         if p.status != QuestStatus::Active {
             return None;
@@ -228,8 +235,8 @@ impl Sim {
         stage
             .next
             .iter()
-            .find(|t| t.when.iter().all(|c| self.holds(c, Some((stage, p)))))
-            .map(|t| t.to.clone())
+            .find(|t| t.when.iter().all(|c| self.holds(c, Some((stage, p)))) && self.can_pay(t))
+            .cloned()
     }
 
     fn enter_stage(&mut self, quest: &str, stage: &str) {
@@ -268,9 +275,14 @@ impl Sim {
                 .journal
                 .quests
                 .keys()
-                .find_map(|id| Some((id.clone(), self.next_stage(id)?)));
-            let Some((quest, stage)) = step else { break };
-            self.enter_stage(&quest, &stage);
+                .find_map(|id| Some((id.clone(), self.next_step(id)?)));
+            let Some((quest, step)) = step else { break };
+            for (item, n) in &step.takes {
+                if let Some(item) = ItemId::parse(item) {
+                    self.inventory.take(item, *n);
+                }
+            }
+            self.enter_stage(&quest, &step.to);
         }
         // Perishables are dated on handover, not from the start of the world.
         let made = self.clock.seconds;

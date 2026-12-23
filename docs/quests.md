@@ -25,7 +25,7 @@ errors.
 | `text` | string | optional journal entry |
 | `mode` | `"all"` (default) or `"any"` | how many objectives finish the stage |
 | `objectives` | objective[] | required unless `outcome` is set |
-| `next` | `{ "to": stage id, "when": condition[] }`[] | required unless `outcome` is set |
+| `next` | `{ "to": stage id, "when": condition[], "takes": {name: n} }`[] | required unless `outcome` is set |
 | `outcome` | `"complete"` or `"fail"` | marks a final stage; no objectives or `next` |
 | `rewards` | `{ "items": {name: n}, "coin": n, "flags": [name] }` | optional; granted on entering the stage |
 
@@ -55,7 +55,9 @@ errors.
   taken. If none holds, the quest waits. For branching, use `"mode": "any"` with `done` conditions.
 - Talk, kill and reach events count only toward the stage the quest is in when they happen.
   A kill made before that stage does not count, so give such a stage another way out.
-- `collect` and `flag` are checked live and do not latch. Collected items are not taken away.
+- `collect` and `flag` are checked live and do not latch. Collecting does not remove anything.
+- A transition with `takes` is passed over unless all of it is within reach (pouch and worn pack),
+  and removes it when followed. This is the only way a quest takes an item.
 - A quest is started once. To fail one from outside, give a stage a `flag` objective leading to a
   `fail` stage.
 - Reward items that do not fit are held back and handed over when there is room.

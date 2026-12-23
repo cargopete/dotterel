@@ -166,6 +166,12 @@ fn validate_stage(s: &Stage, stages: &BTreeSet<&str>, at: &str, problems: &mut V
         for c in &t.when {
             check_condition(c, Some(&ids), at, problems);
         }
+        for (item, n) in &t.takes {
+            check_item(item, at, problems);
+            if *n == 0 {
+                problems.push(format!("{at}: takes zero '{item}'"));
+            }
+        }
     }
     for (item, n) in &s.rewards.items {
         check_item(item, at, problems);

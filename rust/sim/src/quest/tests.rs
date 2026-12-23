@@ -325,3 +325,53 @@ fn the_journal_lists_quests_and_the_tracked_choice_is_saved() {
     assert!(loaded.report_event(Event::Talk("reeve")));
     assert_eq!(loaded.tracked_quest().as_deref(), Some("other_hearth"));
 }
+
+const DELIVERY: &str = r#"{ "id": "q", "title": "Q", "start": "a", "stages": [
+    { "id": "a", "objectives": [{ "id": "t", "type": "flag", "flag": "hand_over" }],
+      "next": [{ "to": "b", "takes": { "firewood": 3 } }] },
+    { "id": "b", "outcome": "complete", "rewards": { "coin": 4 } }
+] }"#;
+
+#[test]
+fn a_transition_takes_what_it_names_once() {
+    let mut sim = Sim::default();
+    sim.load_quests(DELIVERY).unwrap();
+    let wood = sim.inventory.count(ItemId::Firewood);
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::SetFlag("hand_over", true));
+    assert_eq!(sim.journal.quests["q"].status, QuestStatus::Completed);
+    assert_eq!(sim.inventory.count(ItemId::Firewood), wood - 3);
+    sim.tick(0.1);
+    assert_eq!(sim.inventory.count(ItemId::Firewood), wood - 3);
+    assert_eq!(sim.journal.coin, 4);
+}
+
+#[test]
+fn a_transition_waits_until_it_can_be_paid() {
+    let mut sim = Sim::default();
+    sim.load_quests(DELIVERY).unwrap();
+    assert!(sim.inventory.take(ItemId::Firewood, 2));
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::SetFlag("hand_over", true));
+    assert_eq!(sim.journal.quests["q"].stage, "a");
+    assert_eq!(
+        sim.inventory.count(ItemId::Firewood),
+        2,
+        "nothing is part paid"
+    );
+    assert_eq!(sim.journal.coin, 0);
+    assert!(sim.pick_up(1, ItemId::Firewood));
+    sim.tick(0.1);
+    assert_eq!(sim.journal.quests["q"].stage, "b");
+    assert_eq!(sim.inventory.count(ItemId::Firewood), 0);
+}
+
+#[test]
+fn rejects_bad_takes() {
+    let p = problems(&quest(&format!(
+        r#"{{"id":"a",{TALK},"next":[{{"to":"b","takes":{{"gem":1,"water":0}}}}]}},
+           {{"id":"b","outcome":"complete"}}"#
+    )));
+    assert!(p.contains("unknown item 'gem'"), "{p}");
+    assert!(p.contains("takes zero 'water'"), "{p}");
+}
