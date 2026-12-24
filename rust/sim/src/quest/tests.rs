@@ -615,3 +615,80 @@ fn a_stage_that_became_final_is_settled() {
     assert_eq!(sim.journal.quests["q"].status, QuestStatus::Completed);
     assert_eq!(sim.journal.coin, 2 + 9, "paid once");
 }
+
+/// Problems with a quest whose stage "a" is `a`, followed by final stages "b" and "c".
+fn stage_problems(a: &str) -> String {
+    let q = quest(&format!(
+        r#"{a},{{"id":"b","outcome":"complete"}},{{"id":"c","outcome":"fail"}}"#
+    ));
+    let mut book = QuestBook::default();
+    book.load(&q)
+        .err()
+        .map_or_else(String::new, |e| e.problems().join("\n"))
+}
+
+#[test]
+fn rejects_more_than_can_be_carried() {
+    let collect = |items: &str| {
+        stage_problems(&format!(
+            r#"{{"id":"a","objectives":[{items}],"next":[{{"to":"b"}},{{"to":"c","when":[{{"type":"flag","flag":"x"}}]}}]}}"#
+        ))
+    };
+    let wood = |n| format!(r#"{{"id":"w","type":"collect","item":"firewood","count":{n}}}"#);
+    let water = r#"{"id":"h","type":"collect","item":"water","count":30}"#;
+    // 5 kg of pouch and 50 of pack, and one last load may go over.
+    assert!(!collect(&wood(55)).contains("carried"));
+    assert!(collect(&wood(56)).contains("carried"));
+    assert!(collect(&format!("{},{water}", wood(30))).contains("carried"));
+    for t in [
+        r#""takes":{"firewood":1000}"#,
+        r#""when":[{"type":"item","item":"firewood","count":1000}]"#,
+    ] {
+        let p = stage_problems(&format!(
+            r#"{{"id":"a",{TALK},"next":[{{"to":"b",{t}}},{{"to":"c"}}]}}"#
+        ));
+        assert!(p.contains("carried"), "{t}: {p}");
+    }
+}
+
+#[test]
+fn rejects_contradictory_conditions() {
+    let p = stage_problems(&format!(
+        r#"{{"id":"a",{TALK},"next":[{{"to":"b","when":[{{"type":"flag","flag":"x"}},{{"type":"flag","flag":"x","value":false}}]}},{{"to":"c"}}]}}"#
+    ));
+    assert!(p.contains("both set and unset"), "{p}");
+}
+
+#[test]
+fn rejects_a_transition_that_an_earlier_one_always_beats() {
+    let two = |mode: &str, first: &str, second: &str| {
+        stage_problems(&format!(
+            r#"{{"id":"a","mode":"{mode}",{TALK},"next":[{{"to":"b"{first}}},{{"to":"c"{second}}}]}}"#
+        ))
+    };
+    let flag = r#","when":[{"type":"flag","flag":"x"}]"#;
+    let done = r#","when":[{"type":"done","objective":"t"}]"#;
+    let few = r#","when":[{"type":"item","item":"firewood","count":2}]"#;
+    let many = r#","when":[{"type":"item","item":"firewood","count":3}]"#;
+    let pay = r#","takes":{"firewood":3}"#;
+    for (mode, a, b) in [
+        ("all", "", flag),
+        ("any", "", done),
+        ("all", done, flag),
+        ("all", flag, flag),
+        ("all", few, many),
+        ("all", few, pay),
+    ] {
+        let p = two(mode, a, b);
+        assert!(p.contains("never taken"), "{mode} {a} {b}: {p}");
+    }
+    for (mode, a, b) in [
+        ("all", flag, ""),
+        ("any", done, flag),
+        ("all", many, few),
+        ("all", pay, ""),
+        ("all", pay, few),
+    ] {
+        assert_eq!(two(mode, a, b), "", "{mode} {a} {b}");
+    }
+}

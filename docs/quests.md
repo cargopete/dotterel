@@ -66,6 +66,9 @@ errors.
   resumes if it returns. If its stage is gone it goes back to the start stage, without that stage's
   rewards; later stages pay theirs again when re-entered. If its stage is now final, it ends there
   and is paid. `sim.quest_warnings()` lists the first two, and they are printed as warnings.
+- The loader rejects what can never happen: more than the pouch and the largest pack could ever
+  carry (`collect`, `item` conditions and `takes`), a flag wanted both set and unset, and a
+  transition that an earlier one in the list always beats.
 - A quest is started once. To fail one from outside, give a stage a `flag` objective leading to a
   `fail` stage.
 - Reward items that do not fit are held back and handed over when there is room.

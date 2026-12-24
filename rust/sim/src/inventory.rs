@@ -132,6 +132,11 @@ pub fn pack(id: PackId) -> &'static PackDef {
     PACKS.iter().find(|d| d.id == id).expect("pack def")
 }
 
+/// The most the player can ever bear: the pouch and the largest pack.
+pub fn max_capacity() -> f32 {
+    POUCH_CAPACITY + PACKS.iter().map(|p| p.capacity).fold(0.0, f32::max)
+}
+
 pub fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.iter()
         .zip(b)

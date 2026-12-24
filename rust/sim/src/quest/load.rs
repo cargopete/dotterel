@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::def::{Condition, ObjectiveKind, Quest, Stage};
+use super::def::{Condition, Mode, ObjectiveKind, Quest, Stage, Transition};
 use crate::ActorKind;
-use crate::inventory::ItemId;
+use crate::inventory::{self, ItemId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum QuestError {
@@ -118,6 +118,12 @@ fn validate(q: &Quest, problems: &mut Vec<String>) {
     for c in &q.requires {
         check_condition(c, None, &format!("{at} requires"), problems);
     }
+    check_possible(
+        &q.requires,
+        BTreeMap::new(),
+        &format!("{at} requires"),
+        problems,
+    );
     for s in &q.stages {
         validate_stage(s, &ids, &format!("{at} stage '{}'", s.id), problems);
     }
@@ -173,6 +179,7 @@ fn validate_stage(s: &Stage, stages: &BTreeSet<&str>, at: &str, problems: &mut V
             }
         }
     }
+    check_transitions(s, at, problems);
     for (item, n) in &s.rewards.items {
         check_item(item, at, problems);
         if *n == 0 {
@@ -212,6 +219,119 @@ fn check_condition(
             if !objectives.is_some_and(|ids| ids.contains(objective.as_str())) {
                 problems.push(format!("{at}: unknown objective '{objective}'"));
             }
+        }
+    }
+}
+
+/// Raises what has to be held of `item` to at least `n`.
+fn need(held: &mut BTreeMap<ItemId, u32>, item: &str, n: u32) {
+    if let Some(item) = ItemId::parse(item) {
+        let most = held.entry(item).or_default();
+        *most = (*most).max(n);
+    }
+}
+
+/// Whether `conditions` can all hold at once, while also holding `held`.
+fn check_possible(
+    conditions: &[Condition],
+    mut held: BTreeMap<ItemId, u32>,
+    at: &str,
+    problems: &mut Vec<String>,
+) {
+    let mut flags = BTreeMap::new();
+    for c in conditions {
+        match c {
+            Condition::Flag { flag, value } => {
+                if flags.insert(flag, value).is_some_and(|v| v != value) {
+                    problems.push(format!("{at}: flag '{flag}' must be both set and unset"));
+                }
+            }
+            Condition::Item { item, count } => need(&mut held, item, *count),
+            Condition::Done { .. } => {}
+        }
+    }
+    let weights = held.keys().map(|i| inventory::item(*i).weight);
+    let heaviest = weights.fold(0.0, f32::max);
+    let total: f32 = held
+        .iter()
+        .map(|(i, n)| inventory::item(*i).weight * *n as f32)
+        .sum();
+    // Items are taken one at a time and the last may go over, so it does not count.
+    if total - heaviest >= inventory::max_capacity() {
+        problems.push(format!("{at}: needs more than can be carried ({total} kg)"));
+    }
+}
+
+/// True if `c` holds whenever `t` is taken.
+fn implied(c: &Condition, t: &Transition, mode: Mode) -> bool {
+    let paid = |item: &str, count: u32| t.takes.get(item).is_some_and(|n| *n >= count);
+    match c {
+        // Every objective of an `all` stage is done by the time it is left.
+        Condition::Done { .. } if mode == Mode::All => true,
+        Condition::Item { item, count } if paid(item, *count) => true,
+        _ => t.when.iter().any(|d| match (c, d) {
+            (Condition::Flag { flag, value }, Condition::Flag { flag: f, value: v }) => {
+                flag == f && value == v
+            }
+            (Condition::Item { item, count }, Condition::Item { item: i, count: n }) => {
+                item == i && n >= count
+            }
+            (Condition::Done { objective }, Condition::Done { objective: o }) => objective == o,
+            _ => false,
+        }),
+    }
+}
+
+/// Transitions nothing can satisfy, and ones an earlier transition always beats.
+fn check_transitions(s: &Stage, at: &str, problems: &mut Vec<String>) {
+    let collect = |held: &mut BTreeMap<ItemId, u32>, id: Option<&str>| {
+        for o in &s.objectives {
+            if let ObjectiveKind::Collect { item, count } = &o.kind
+                && id.is_none_or(|id| id == o.id)
+            {
+                need(held, item, *count);
+            }
+        }
+    };
+    // What the objectives alone ask for: all of them together, or any one by itself.
+    match s.mode {
+        Mode::All => {
+            let mut held = BTreeMap::new();
+            collect(&mut held, None);
+            check_possible(&[], held, at, problems);
+        }
+        Mode::Any => {
+            for o in &s.objectives {
+                let mut held = BTreeMap::new();
+                collect(&mut held, Some(&o.id));
+                check_possible(&[], held, at, problems);
+            }
+        }
+    }
+    for (i, t) in s.next.iter().enumerate() {
+        let at = format!("{at} next '{}'", t.to);
+        let mut held = BTreeMap::new();
+        if s.mode == Mode::All {
+            collect(&mut held, None);
+        }
+        for c in &t.when {
+            if let Condition::Done { objective } = c {
+                collect(&mut held, Some(objective));
+            }
+        }
+        for (item, n) in &t.takes {
+            need(&mut held, item, *n);
+        }
+        check_possible(&t.when, held, &at, problems);
+        let beaten = s.next[..i].iter().any(|first| {
+            first.when.iter().all(|c| implied(c, t, s.mode))
+                && first
+                    .takes
+                    .iter()
+                    .all(|(item, n)| t.takes.get(item).is_some_and(|m| m >= n))
+        });
+        if beaten {
+            problems.push(format!("{at}: never taken, an earlier transition wins"));
         }
     }
 }
