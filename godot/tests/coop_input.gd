@@ -3,7 +3,7 @@ extends SceneTree
 ##   godot --headless --fixed-fps 60 -s res://tests/coop_input.gd
 
 ## A script error ends only its coroutine, so count the sections that got to the end.
-const SECTIONS := 9
+const SECTIONS := 10
 const SAVE := "user://coop_test.ron"
 
 var _failures := 0
@@ -119,6 +119,7 @@ func _run() -> void:
 	await _check_panels()
 	await _check_the_rest()
 	await _check_reconnect()
+	await _check_spare_dropout()
 
 	DirAccess.remove_absolute(SAVE)
 	_check(_finished == SECTIONS, "all %d sections ran: %d" % [SECTIONS, _finished])
@@ -461,4 +462,55 @@ func _check_reconnect() -> void:
 	await _axis(5, JOY_AXIS_LEFT_X, 1.0)
 	_check(_p2.vector("move_left", "move_right", "move_forward", "move_back").x > 0.9, "and plays")
 	await _axis(5, JOY_AXIS_LEFT_X, 0.0)
+	_finished += 1
+
+
+## One player with a second pad lying idle: a dropout waits for that player's pad.
+func _check_spare_dropout() -> void:
+	_main.router.sources.erase(_p2)
+	await _reset()
+	var spare := 5
+	var joins: Array[int] = []
+	_main.router.join_requested.connect(func(id): joins.append(id))
+	await _tap(0, JOY_BUTTON_RIGHT_STICK)
+
+	Input.joy_connection_changed.emit(0, false)
+	await _frames(2)
+	_check(_p1.device == -1 and _main.hud._notice.text == "Reconnect controller 1", "with a spare idle, losing P1's pad waits for it: %d %s" % [_p1.device, _main.hud._notice.text])
+	await _axis(spare, JOY_AXIS_LEFT_X, 1.0)
+	await _axis(spare, JOY_AXIS_LEFT_X, 0.0)
+	_check(_p1.device == -1, "a drifting stick on the spare does not take over")
+	Input.joy_connection_changed.emit(0, true)
+	await _frames(2)
+	_check(_p1.device == 0 and _main.hud._notice.text == "", "the returned pad is P1's again: %d" % _p1.device)
+
+	# Back under a new id, behind the spare in the list.
+	Input.joy_connection_changed.emit(0, false)
+	Input.joy_connection_changed.emit(6, true)
+	await _frames(2)
+	_check(_p1.device == 6, "and under a new id, ahead of the older spare: %d" % _p1.device)
+
+	Input.joy_connection_changed.emit(6, false)
+	await _button(spare, JOY_BUTTON_A, true)
+	await _frames(8)
+	_check(_p1.device == spare and _main.hud._notice.text == "", "a press on the spare takes it: %d" % _p1.device)
+	_check(_player.is_on_floor() and joins.is_empty(), "without a jump or a join")
+	await _button(spare, JOY_BUTTON_A, false)
+
+	Input.joy_connection_changed.emit(0, true)
+	await _tap(0, JOY_BUTTON_START)
+	_check(joins == [0] and _p1.device == spare, "with nobody waiting, Options on a spare still asks to join: %s" % [joins])
+
+	# A player joining does not hand the idle spare to one who is waiting.
+	Input.joy_connection_changed.emit(spare, false)
+	var joiner := PlayerInput.new(1, PlayerInput.JOYPAD)
+	_main.router.add_source(joiner)
+	_check(_p1.device == -1 and joiner.device == 0, "a joiner gets the spare, not the waiting P1: %d %d" % [_p1.device, joiner.device])
+
+	# Both waiting, both back.
+	Input.joy_connection_changed.emit(0, false)
+	Input.joy_connection_changed.emit(7, true)
+	Input.joy_connection_changed.emit(8, true)
+	await _frames(2)
+	_check(_p1.device == 7 and joiner.device == 8 and _main.hud._notice.text == "", "two lost pads are both bound again: %d %d" % [_p1.device, joiner.device])
 	_finished += 1
