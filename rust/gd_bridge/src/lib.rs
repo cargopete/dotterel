@@ -3,6 +3,7 @@ use sim::attacks::{self, AttackId};
 use sim::combat::{Defence, GUARD_MAX};
 use sim::food::recipes;
 use sim::inventory::{ItemId, item};
+use sim::quest::Event;
 use sim::rest::{INN_BED, Interrupt, RestPlan};
 use sim::temperature::WARMTH_MAX;
 use sim::{ActorId, ActorKind, HitOutcome, Sim};
@@ -528,6 +529,98 @@ impl SimWorld {
             .map_or(Vector3::ZERO, |a| v3(a.position))
     }
 
+    /// Takes the text of a quest file (one quest or an array). Returns the problems; empty means
+    /// loaded. Read `res://` files in GDScript with `FileAccess.get_file_as_string`.
+    #[func]
+    fn load_quests(&mut self, json: GString) -> PackedStringArray {
+        match self.sim.load_quests(&json.to_string()) {
+            Ok(()) => PackedStringArray::new(),
+            Err(e) => {
+                godot_warn!("{e}");
+                e.problems().iter().map(GString::from).collect()
+            }
+        }
+    }
+
+    /// False if unknown, already started or its requirements are not met.
+    #[func]
+    fn start_quest(&mut self, quest: GString) -> bool {
+        self.sim.start_quest(&quest.to_string()).is_ok()
+    }
+
+    /// `kind` is "talk", "kill", "reach" or "flag" (`count` 0 clears a flag). Deaths through
+    /// `apply_hit` and `strike` are counted already. True if anything moved.
+    #[func]
+    fn report_event(&mut self, kind: GString, target: GString, count: i64) -> bool {
+        let count = u32::try_from(count).unwrap_or(0);
+        let (name, target) = (kind.to_string(), target.to_string());
+        match Event::parse(&name, &target, count) {
+            Some(e) => self.sim.report_event(e),
+            None => {
+                godot_error!("unknown quest event {kind}");
+                false
+            }
+        }
+    }
+
+    /// One dictionary per objective of every active quest: quest, title, stage, stage_text, id,
+    /// text, type, target, have, need.
+    #[func]
+    fn active_objectives(&self) -> Array<VarDictionary> {
+        self.sim
+            .active_objectives()
+            .iter()
+            .map(|o| {
+                let mut d = VarDictionary::new();
+                for (key, value) in [
+                    ("quest", &o.quest),
+                    ("title", &o.title),
+                    ("stage", &o.stage),
+                    ("stage_text", &o.stage_text),
+                    ("id", &o.id),
+                    ("text", &o.text),
+                    ("target", &o.target),
+                ] {
+                    d.set(key, value.as_str());
+                }
+                d.set("type", o.kind);
+                d.set("have", o.have);
+                d.set("need", o.need);
+                d
+            })
+            .collect()
+    }
+
+    /// "active", "completed", "failed", or "" if never started.
+    #[func]
+    fn quest_state(&self, quest: GString) -> GString {
+        self.sim
+            .journal
+            .quests
+            .get(&quest.to_string())
+            .map_or_else(GString::new, |p| p.status.as_str().into())
+    }
+
+    /// The stage id a quest is in (or ended on), "" if never started.
+    #[func]
+    fn quest_stage(&self, quest: GString) -> GString {
+        self.sim
+            .journal
+            .quests
+            .get(&quest.to_string())
+            .map_or_else(GString::new, |p| GString::from(&p.stage))
+    }
+
+    #[func]
+    fn flags(&self) -> PackedStringArray {
+        self.sim.journal.flags.iter().map(GString::from).collect()
+    }
+
+    #[func]
+    fn coin(&self) -> i64 {
+        self.sim.journal.coin.into()
+    }
+
     #[func]
     fn save_string(&self) -> GString {
         let s = sim::save::to_string(&self.sim).unwrap_or_else(|e| {
@@ -552,7 +645,8 @@ impl SimWorld {
             .map_err(|e| e.to_string())
             .and_then(|s| sim::save::from_str(&s).map_err(|e| e.to_string()));
         match result {
-            Ok(sim) => {
+            Ok(mut sim) => {
+                sim.quest_book = std::mem::take(&mut self.sim.quest_book);
                 self.sim = sim;
                 true
             }

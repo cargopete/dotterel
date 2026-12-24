@@ -9,6 +9,7 @@ use crate::food::{Effect, WARMED_C};
 use crate::inventory::{Container, Inventory, ItemId, LootBag, PICKUP_RANGE, distance};
 use crate::modifiers::{self, Modifiers};
 use crate::needs::Needs;
+use crate::quest::{Event, Journal, QuestBook, QuestError};
 use crate::rest::Shelter;
 use crate::rng::Rng;
 use crate::temperature::{self, Thermal, WARMTH_MAX};
@@ -107,6 +108,10 @@ pub struct Sim {
     pub bedroll: Option<[f32; 3]>,
     /// Only set while a sleeping hour passes.
     pub(crate) lying_in: Option<Shelter>,
+    /// Quest progress, world flags and coin.
+    pub journal: Journal,
+    /// Loaded quest definitions; not saved.
+    pub quest_book: QuestBook,
     pub(crate) rng: Rng,
     pub(crate) next_id: ActorId,
     pub(crate) combat_time: f64,
@@ -128,6 +133,8 @@ impl Default for Sim {
             warmth: WARMTH_MAX,
             bedroll: None,
             lying_in: None,
+            journal: Journal::default(),
+            quest_book: QuestBook::default(),
             rng: Rng::default(),
             next_id: 1,
             combat_time: 0.0,
@@ -232,6 +239,7 @@ impl Sim {
         let dead = !actor.vitals.alive();
         if dead {
             self.drop_loot(id);
+            self.count_kill(id);
         }
         Some(HitOutcome { reaction, dead })
     }
@@ -304,6 +312,20 @@ impl Sim {
         true
     }
 
+    /// Every death in the sim counts toward kill objectives, so scenes must not report it again.
+    fn count_kill(&mut self, id: ActorId) {
+        let name = match self.actor(id).map(|a| a.kind) {
+            Some(ActorKind::Bandit) => "bandit",
+            Some(ActorKind::Dummy) => "dummy",
+            Some(ActorKind::Player) | None => return,
+        };
+        self.report_event(Event::Kill(name, 1));
+    }
+
+    pub fn load_quests(&mut self, json: &str) -> Result<(), QuestError> {
+        self.quest_book.load(json)
+    }
+
     /// Pays for an attack. False means too winded to start it.
     pub fn begin_attack(&mut self, attacker: ActorId, id: AttackId) -> bool {
         self.spend_stamina(attacker, attack(id).stamina)
@@ -345,9 +367,10 @@ impl Sim {
             reaction
         };
         let dead = !self.actor(target)?.vitals.alive();
-        // A broken guard hurts without going through `apply_hit`.
+        // A broken guard hurts without going through `apply_hit`; a parry's attacker takes none.
         if dead && reaction == Reaction::GuardBreak {
             self.drop_loot(target);
+            self.count_kill(target);
         }
         Some(HitOutcome { reaction, dead })
     }
@@ -459,6 +482,7 @@ impl Sim {
             a.stability.tick(dt as f32);
             a.guard.tick(dt as f32);
         }
+        self.update_quests();
     }
 }
 

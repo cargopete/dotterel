@@ -1,0 +1,277 @@
+use super::*;
+use crate::attacks::AttackId;
+use crate::inventory::ItemId;
+use crate::{ActorKind, Sim, save};
+
+const SAMPLE: &str = include_str!("../../../../godot/data/quests/cold_hearth.json");
+
+/// The sample quest, started and walked up to the branch.
+fn at_the_road() -> Sim {
+    let mut sim = Sim::default();
+    sim.load_quests(SAMPLE).unwrap();
+    sim.start_quest("cold_hearth").unwrap();
+    assert!(sim.report_event(Event::Talk("reeve")));
+    assert_eq!(stage(&sim), "wood");
+    assert!(sim.pick_up(1, ItemId::Firewood));
+    assert!(sim.pick_up(2, ItemId::Firewood));
+    sim.tick(0.1);
+    assert_eq!(stage(&sim), "road");
+    sim
+}
+
+fn stage(sim: &Sim) -> &str {
+    &sim.journal.quests["cold_hearth"].stage
+}
+
+fn status(sim: &Sim) -> QuestStatus {
+    sim.journal.quests["cold_hearth"].status
+}
+
+#[test]
+fn branches_give_their_own_rewards() {
+    let mut slip = at_the_road();
+    assert!(slip.report_event(Event::Reach("far_bank")));
+    assert_eq!(
+        (stage(&slip), status(&slip)),
+        ("slipped", QuestStatus::Completed)
+    );
+    assert_eq!(slip.journal.coin, 5);
+    assert!(slip.journal.flags.is_empty());
+
+    let mut fight = at_the_road();
+    let rations = fight.inventory.count(ItemId::Ration);
+    assert!(fight.report_event(Event::Kill("bandit", 1)));
+    assert_eq!(stage(&fight), "cleared");
+    assert_eq!(fight.journal.coin, 12);
+    assert_eq!(fight.inventory.count(ItemId::Ration), rations + 2);
+    assert!(fight.journal.flags.contains("road_clear"));
+    assert!(!fight.report_event(Event::Kill("bandit", 1)), "finished");
+    assert_eq!(fight.journal.coin, 12, "rewards are paid once");
+}
+
+#[test]
+fn a_quest_can_fail() {
+    let mut sim = at_the_road();
+    assert!(sim.report_event(Event::SetFlag("chapel_stove_cold", true)));
+    assert_eq!(
+        (stage(&sim), status(&sim)),
+        ("too_late", QuestStatus::Failed)
+    );
+    assert!(sim.journal.flags.contains("reeve_disappointed"));
+    assert!(sim.active_objectives().is_empty());
+}
+
+#[test]
+fn a_kill_in_the_sim_counts_by_itself() {
+    for guard_break in [false, true] {
+        let mut sim = at_the_road();
+        let p = sim.spawn(ActorKind::Player);
+        let b = sim.spawn(ActorKind::Bandit);
+        sim.actor_mut(b).unwrap().vitals.take_damage(109.0);
+        let defence = guard_break.then_some(crate::combat::Defence {
+            held_s: 1.0,
+            rested_s: 9.0,
+        });
+        if guard_break {
+            sim.actor_mut(b).unwrap().guard.value = 0.0;
+        }
+        let o = sim.strike(p, AttackId::PlayerSwing, b, defence).unwrap();
+        assert!(o.dead, "{o:?}");
+        assert_eq!(stage(&sim), "cleared", "guard break {guard_break}");
+    }
+}
+
+#[test]
+fn events_count_only_in_the_current_stage() {
+    let mut sim = Sim::default();
+    sim.load_quests(SAMPLE).unwrap();
+    assert!(!sim.report_event(Event::Talk("reeve")), "not started");
+    sim.start_quest("cold_hearth").unwrap();
+    assert!(!sim.report_event(Event::Kill("bandit", 1)));
+    assert_eq!(stage(&sim), "ask");
+}
+
+#[test]
+fn objectives_report_progress() {
+    let mut sim = Sim::default();
+    sim.load_quests(SAMPLE).unwrap();
+    sim.start_quest("cold_hearth").unwrap();
+    sim.report_event(Event::Talk("reeve"));
+    let o = &sim.active_objectives()[0];
+    assert_eq!(
+        (o.kind, o.target.as_str(), o.have, o.need),
+        ("collect", "firewood", 4, 6)
+    );
+}
+
+#[test]
+fn counted_kills_and_item_conditions() {
+    let mut sim = Sim::default();
+    sim.load_quests(
+        r#"{"id":"q","title":"Q","start":"a","requires":[{"type":"flag","flag":"open"}],"stages":[
+            {"id":"a","objectives":[{"id":"k","type":"kill","target":"bandit","count":3}],
+             "next":[{"to":"rich","when":[{"type":"item","item":"firewood","count":9}]},{"to":"poor"}]},
+            {"id":"rich","outcome":"fail"},
+            {"id":"poor","outcome":"complete"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        sim.start_quest("q"),
+        Err(StartError::Unavailable("q".into()))
+    );
+    sim.report_event(Event::SetFlag("open", true));
+    sim.start_quest("q").unwrap();
+    assert_eq!(sim.start_quest("q"), Err(StartError::Started("q".into())));
+    assert_eq!(sim.start_quest("z"), Err(StartError::Unknown("z".into())));
+    sim.report_event(Event::Kill("bandit", 2));
+    assert_eq!(sim.journal.quests["q"].stage, "a");
+    sim.report_event(Event::Kill("bandit", u32::MAX));
+    assert_eq!(sim.journal.quests["q"].stage, "poor");
+}
+
+#[test]
+fn reward_items_wait_for_room() {
+    let mut sim = at_the_road();
+    sim.inventory.drop_pack([0.0; 3]);
+    while sim.inventory.add(ItemId::Water, 1) {}
+    while sim.inventory.add(ItemId::Ration, 1) {}
+    sim.report_event(Event::Kill("bandit", 1));
+    assert_eq!(sim.journal.owed.get(&ItemId::Ration), Some(&2));
+    let had = sim.inventory.count(ItemId::Ration);
+    assert!(sim.inventory.pick_up_pack([0.0; 3]));
+    sim.tick(0.1);
+    assert!(sim.journal.owed.is_empty());
+    assert_eq!(
+        sim.inventory.count(ItemId::Ration),
+        had + 2 + 2,
+        "pack held 2"
+    );
+}
+
+#[test]
+fn progress_survives_a_save() {
+    let mut sim = Sim::default();
+    sim.load_quests(SAMPLE).unwrap();
+    sim.start_quest("cold_hearth").unwrap();
+    sim.report_event(Event::Talk("reeve"));
+    sim.report_event(Event::SetFlag("met", true));
+    sim.journal.coin = 7;
+    sim.journal.owed.insert(ItemId::Water, 1);
+    let text = save::to_string(&sim).unwrap();
+    let mut loaded = save::from_str(&text).unwrap();
+    assert_eq!(loaded.journal, sim.journal);
+    loaded.quest_book = sim.quest_book.clone();
+    assert_eq!(loaded.active_objectives(), sim.active_objectives());
+
+    let mut road = at_the_road();
+    road.report_event(Event::Reach("far_bank"));
+    let loaded = save::from_str(&save::to_string(&road).unwrap()).unwrap();
+    assert_eq!(loaded.journal, road.journal);
+}
+
+#[test]
+fn saves_without_a_journal_still_load() {
+    let mut text = save::to_string(&Sim::default()).unwrap();
+    let from = text.find("    journal:").unwrap();
+    let to = text.rfind("))").unwrap();
+    text.replace_range(from..to, "");
+    assert!(!text.contains("journal"));
+    assert_eq!(save::from_str(&text).unwrap().journal, Journal::default());
+}
+
+fn problems(json: &str) -> String {
+    let mut book = QuestBook::default();
+    let e = book.load(json).expect_err("should be rejected");
+    assert!(book.is_empty());
+    e.problems().join("\n")
+}
+
+fn quest(stages: &str) -> String {
+    format!(r#"{{"id":"q","title":"Q","start":"a","stages":[{stages}]}}"#)
+}
+
+const TALK: &str = r#""objectives":[{"id":"t","type":"talk","npc":"n"}]"#;
+
+#[test]
+fn rejects_bad_graphs() {
+    let cycle = quest(&format!(
+        r#"{{"id":"a",{TALK},"next":[{{"to":"b"}}]}},{{"id":"b",{TALK},"next":[{{"to":"a"}},{{"to":"c"}}]}},
+           {{"id":"c","outcome":"complete"}},{{"id":"d","outcome":"fail"}}"#
+    ));
+    let p = problems(&cycle);
+    assert!(p.contains("cycle a -> b -> a"), "{p}");
+    assert!(p.contains("stage 'd': unreachable"), "{p}");
+
+    let p = problems(&quest(&format!(
+        r#"{{"id":"a",{TALK},"next":[{{"to":"nowhere"}}]}}"#
+    )));
+    assert!(p.contains("unknown stage 'nowhere'"), "{p}");
+}
+
+#[test]
+fn rejects_bad_stages() {
+    let p = problems(&quest(
+        r#"{"id":"a","next":[{"to":"b","when":[{"type":"done","objective":"zz"}]}]},
+           {"id":"b"},{"id":"b","outcome":"complete"}"#,
+    ));
+    for want in [
+        "missing objectives",
+        "unknown objective 'zz'",
+        "dead end",
+        "duplicate stage id 'b'",
+    ] {
+        assert!(p.contains(want), "{want}: {p}");
+    }
+}
+
+#[test]
+fn rejects_unknown_ids_and_fields() {
+    let p = problems(&quest(
+        r#"{"id":"a","objectives":[
+              {"id":"k","type":"kill","target":"dragon"},
+              {"id":"c","type":"collect","item":"gold","count":0},
+              {"id":"c","type":"talk","npc":"n","cuont":2}],
+            "next":[{"to":"b"}]},
+           {"id":"b","outcome":"complete","rewards":{"items":{"gem":1}}}"#,
+    ));
+    for want in [
+        "unknown enemy 'dragon'",
+        "unknown item 'gold'",
+        "unknown item 'gem'",
+        "count must be at least 1",
+        "duplicate objective id 'c'",
+        "unknown field 'cuont'",
+    ] {
+        assert!(p.contains(want), "{want}: {p}");
+    }
+    let p = problems(r#"{"id":"q","title":"Q","start":"a","stagez":[]}"#);
+    assert!(p.contains("stagez") && p.contains("line 1"), "{p}");
+}
+
+#[test]
+fn rejects_duplicate_quest_ids() {
+    let mut book = QuestBook::default();
+    book.load(SAMPLE).unwrap();
+    assert!(book.load(SAMPLE).is_err());
+    assert!(problems(&format!("[{SAMPLE},{SAMPLE}]")).contains("duplicate quest id"));
+    assert_eq!(book.len(), 1);
+}
+
+#[test]
+fn reward_food_is_fresh_when_handed_over() {
+    let mut sim = Sim::default();
+    sim.load_quests(
+        r#"{ "id": "q", "title": "Q", "start": "a", "stages": [
+            { "id": "a", "objectives": [{ "id": "t", "type": "talk", "npc": "baker" }],
+              "next": [{ "to": "b" }] },
+            { "id": "b", "outcome": "complete", "rewards": { "items": { "bread": 1 } } }
+        ] }"#,
+    )
+    .unwrap();
+    // Longer than bread keeps.
+    sim.clock.advance(200 * crate::clock::HOUR);
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::Talk("baker"));
+    assert_eq!(sim.inventory.count(ItemId::Bread), 1);
+    assert_eq!(sim.inventory.spoiled(sim.clock.seconds), 0);
+}

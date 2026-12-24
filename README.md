@@ -10,17 +10,17 @@ world, quests, professions and progression are in `docs/design/`.
 ## Layout
 
 - `rust/sim` - the game rules, no engine types: vitals and needs, combat and stability, inventory
-  and packs, temperature, rest, clock, RNG, RON saves. Tested with `cargo test -p sim`.
+  and packs, temperature, rest, clock, RNG, quests (`docs/quests.md`), RON saves. Tested with `cargo test -p sim`.
 - `rust/gd_bridge` - gdext (`godot` 0.5.6, `api-4-7`) bridge exposing `SimWorld` to GDScript.
 - `godot/` - the Godot 4.7 project: `main.tscn`, scripts for the player, bandit, terrain, HUD and
-  rest menu, and the headless tests: `tests/smoke.gd`, `tests/movement.gd`, and `tests/fight.gd`, where scripted players
+  rest menu, and the headless tests: `tests/smoke.gd`, `tests/quests.gd`, `tests/movement.gd`, and `tests/fight.gd`, where scripted players
   fight the bandit.
 - `godot/assets/` - CC0 art (Quaternius, KayKit, Poly Haven, OpenGameArt) with `CREDITS.md`; `godot/scenes/`
   holds the modular scenes (buildings, props, landmarks, terrain, village) that `main.tscn`
   instances. `godot/dev/build_scenes.gd` rebuilds them from the assets
   (`godot --headless --import && godot --headless -s res://dev/build_scenes.gd`, run in `godot/`
   after `cargo build -p gd_bridge`).
-- `tools/check.sh` - sim tests, bridge build, headless Godot smoke, fight, movement,
+- `tools/check.sh` - sim tests, bridge build, headless Godot smoke, quest, fight, movement,
   day/night, loot and cooking tests.
 - `tools/playthrough.sh` - scripted playthrough: walk past the bandit, beat him, and lose to him.
 - `tools/gate.sh` - the Linux merge gate: all of the above plus fmt, clippy, the Stage 2 survival playthrough

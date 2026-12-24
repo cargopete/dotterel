@@ -7,6 +7,7 @@ use crate::clock::WorldClock;
 use crate::food::Effect;
 use crate::inventory::{Inventory, LootBag};
 use crate::needs::Needs;
+use crate::quest::Journal;
 use crate::rng::Rng;
 use crate::temperature::WARMTH_MAX;
 use crate::world::{Actor, ActorId, Fire, WEAPON_MAX};
@@ -19,7 +20,8 @@ pub enum SaveError {
     Decode(#[from] ron::error::SpannedError),
 }
 
-/// Old variants stay forever and migrate forward on load; never edit a shipped one.
+/// Old variants stay forever and migrate forward on load. A shipped one only ever gains
+/// `#[serde(default)]` fields; anything else needs a new variant.
 #[derive(Serialize, Deserialize)]
 enum SaveFile {
     V1(SaveV1),
@@ -57,6 +59,8 @@ struct SaveV2 {
     /// Absent while the bedroll is rolled up, and from older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bedroll: Option<[f32; 3]>,
+    #[serde(default)]
+    journal: Journal,
 }
 
 fn full_warmth() -> f32 {
@@ -79,6 +83,7 @@ impl From<SaveV1> for SaveV2 {
             loot: BTreeMap::new(),
             effects: BTreeMap::new(),
             bedroll: None,
+            journal: Journal::default(),
         }
     }
 }
@@ -98,6 +103,7 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
         loot: sim.loot.clone(),
         effects: sim.effects.clone(),
         bedroll: sim.bedroll,
+        journal: sim.journal.clone(),
     }));
     Ok(ron::ser::to_string_pretty(
         &file,
@@ -124,6 +130,7 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
         loot: v.loot,
         effects: v.effects,
         bedroll: v.bedroll,
+        journal: v.journal,
         ..Sim::default()
     })
 }
