@@ -241,9 +241,11 @@ impl Sim {
             let Some((quest, stage)) = step else { break };
             self.enter_stage(&quest, &stage);
         }
+        // Perishables are dated on handover, not from the start of the world.
+        let made = self.clock.seconds;
         let inventory = &mut self.inventory;
         self.journal.owed.retain(|item, n| {
-            while *n > 0 && inventory.add(*item, 1) {
+            while *n > 0 && inventory.add_at(*item, 1, made) {
                 *n -= 1;
             }
             *n > 0

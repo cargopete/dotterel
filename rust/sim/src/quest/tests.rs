@@ -256,3 +256,22 @@ fn rejects_duplicate_quest_ids() {
     assert!(problems(&format!("[{SAMPLE},{SAMPLE}]")).contains("duplicate quest id"));
     assert_eq!(book.len(), 1);
 }
+
+#[test]
+fn reward_food_is_fresh_when_handed_over() {
+    let mut sim = Sim::default();
+    sim.load_quests(
+        r#"{ "id": "q", "title": "Q", "start": "a", "stages": [
+            { "id": "a", "objectives": [{ "id": "t", "type": "talk", "npc": "baker" }],
+              "next": [{ "to": "b" }] },
+            { "id": "b", "outcome": "complete", "rewards": { "items": { "bread": 1 } } }
+        ] }"#,
+    )
+    .unwrap();
+    // Longer than bread keeps.
+    sim.clock.advance(200 * crate::clock::HOUR);
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::Talk("baker"));
+    assert_eq!(sim.inventory.count(ItemId::Bread), 1);
+    assert_eq!(sim.inventory.spoiled(sim.clock.seconds), 0);
+}
