@@ -18,6 +18,8 @@ const CALL_GAP := Vector2(9.0, 24.0)
 
 var sim: SimWorld
 var player: Player
+## The one pair of ears: on the first player's camera, or half way between two.
+var listener := AudioListener3D.new()
 
 var _streams := SoundBank.make()
 # Its own generator, so sounds never disturb the game's random rolls.
@@ -53,6 +55,20 @@ func follow_player(p: Player) -> void:
 func follow_bandit(b: Bandit) -> void:
 	_add_walker(b)
 	b.state_changed.connect(_on_bandit_state.bind(b))
+
+
+## Puts the listener in `viewport`, which must be the one with 3D audio switched on.
+func listen_from(viewport: Viewport) -> void:
+	viewport.add_child(listener)
+	listener.make_current()
+
+
+## `apart` runs from 0, on the first camera, to 1, midway between the two. It faces as the first.
+func set_views(cameras: Array[Camera3D], apart: float) -> void:
+	var at := cameras[0].global_transform
+	if cameras.size() > 1:
+		at.origin = at.origin.lerp(cameras[1].global_position, apart * 0.5)
+	listener.global_transform = at
 
 
 ## Plays a sound once at a point in the world.

@@ -49,6 +49,7 @@ var villagers: Array[Villager] = []
 var camp: BanditCamp
 var _camp_text: Dictionary
 var sound: Soundscape
+var split_screen: SplitScreen
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
 
@@ -90,6 +91,12 @@ func _ready() -> void:
 	player.global_position = _spawn_point
 	player.defeated.connect(_on_defeated)
 	sound.follow_player(player)
+	split_screen = SplitScreen.new()
+	split_screen.sound = sound
+	add_child(split_screen)
+	split_screen.follow(player)
+	if "--split-debug" in OS.get_cmdline_user_args():
+		split_screen.toggle_debug.call_deferred()
 
 	dummy = Dummy.new()
 	dummy.sim = sim
