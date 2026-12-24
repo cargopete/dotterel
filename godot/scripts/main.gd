@@ -201,7 +201,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if input.event_pressed(event, "save"):
 		hud.flash("Saved." if save_game() else "Save failed.")
 	elif input.event_pressed(event, "load"):
-		hud.flash("Loaded." if load_game() else "No save to load.")
+		if load_game():
+			hud.flash("Loaded.")
+		elif FileAccess.file_exists(save_path):
+			hud.flash("The save cannot be read. It is left as it is, and saving keeps a copy.")
+		else:
+			hud.flash("No save to load.")
 	elif input.event_pressed(event, "interact"):
 		interact()
 	elif input.event_pressed(event, "eat"):

@@ -1,0 +1,305 @@
+//! Writing the save file without destroying what was there. Builds share one path, so the file on
+//! disk may be one that this build cannot read, or can only read in part.
+
+use std::fs::{self, File};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+use crate::save;
+
+/// Writes `text` to `path` through a temporary file, so `path` always holds a whole save.
+///
+/// The file replaced is kept as `<path>.bak` if this build would write it back unchanged. Anything
+/// else (cut off, another version, fields this build would drop) is first kept as
+/// `<path>.kept-N`, which is never written over. Nothing is written if that copy fails.
+///
+/// A symlinked save is written where it points, and a read-only one is left alone.
+pub fn write(path: &Path, text: &str) -> io::Result<()> {
+    let target = follow(path)?;
+    // Renaming over a file ignores its permissions, so ask first.
+    if fs::metadata(&target).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    match fs::read(path) {
+        Ok(old) if is_own(&old) => replace(&beside(path, "bak"), &old)?,
+        Ok(old) => keep(path, &old)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    replace(&target, text.as_bytes())
+}
+
+/// The file `path` leads to, which need not exist. Renaming onto a link would replace the link.
+fn follow(path: &Path) -> io::Result<PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..8 {
+        if !fs::symlink_metadata(&at).is_ok_and(|m| m.is_symlink()) {
+            return Ok(at);
+        }
+        // A relative link starts from the directory the link is in; `join` keeps an absolute one.
+        let to = fs::read_link(&at)?;
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Err(io::Error::other("too many levels of symbolic links"))
+}
+
+/// True if loading `bytes` and saving again loses nothing.
+fn is_own(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|text| {
+        save::from_str(text)
+            .and_then(|sim| save::to_string(&sim))
+            .is_ok_and(|again| again == text)
+    })
+}
+
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(suffix);
+    name.into()
+}
+
+fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut n = 1u32;
+    loop {
+        let copy = beside(path, &format!("kept-{n}"));
+        match fs::read(&copy) {
+            Ok(there) if there == bytes => return Ok(()),
+            Ok(_) => n += 1,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return replace(&copy, bytes),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = beside(path, &format!("tmp-{}", std::process::id()));
+    let written = File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        // The error that matters is the one from writing.
+        let _ = fs::remove_file(&tmp);
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ActorKind, Sim};
+
+    /// A directory of its own, removed when the test ends.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("dotterel-savefile-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn files(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(&self.0)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+
+        fn read(&self, name: &str) -> Vec<u8> {
+            fs::read(self.0.join(name)).unwrap()
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn text(warmth: f32) -> String {
+        let mut sim = Sim {
+            warmth,
+            ..Sim::default()
+        };
+        sim.spawn(ActorKind::Player);
+        save::to_string(&sim).unwrap()
+    }
+
+    #[test]
+    fn keeps_the_previous_save_as_a_backup() {
+        let dir = Dir::new("backup");
+        let path = dir.0.join("camp.ron");
+        for warmth in [10.0, 20.0, 30.0] {
+            write(&path, &text(warmth)).unwrap();
+        }
+        assert_eq!(dir.files(), ["camp.ron", "camp.ron.bak"]);
+        assert_eq!(dir.read("camp.ron"), text(30.0).as_bytes());
+        assert_eq!(dir.read("camp.ron.bak"), text(20.0).as_bytes());
+    }
+
+    #[test]
+    fn keeps_what_it_cannot_write_back() {
+        let dir = Dir::new("kept");
+        let path = dir.0.join("camp.ron");
+        write(&path, &text(10.0)).unwrap();
+        write(&path, &text(20.0)).unwrap();
+        let cut = &text(30.0).into_bytes()[..40];
+        let unknown_field = text(40.0).replacen("V2((", "V2((\n    later: 7,", 1);
+        assert!(save::from_str(&unknown_field).is_ok());
+        let others: [&[u8]; 4] = [cut, b"V9(())", unknown_field.as_bytes(), &[0xff, 0xfe]];
+        for other in others {
+            fs::write(&path, other).unwrap();
+            write(&path, &text(50.0)).unwrap();
+        }
+        // The good backup is not traded for a file that does not load.
+        assert_eq!(dir.read("camp.ron.bak"), text(10.0).as_bytes());
+        for (i, other) in others.iter().enumerate() {
+            assert_eq!(dir.read(&format!("camp.ron.kept-{}", i + 1)), *other);
+        }
+        // The same file again needs no second copy.
+        fs::write(&path, cut).unwrap();
+        write(&path, &text(50.0)).unwrap();
+        assert_eq!(dir.files().len(), 6, "{:?}", dir.files());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_save_alone() {
+        let dir = Dir::new("failed");
+        let path = dir.0.join("camp.ron");
+        fs::write(&path, "V9(())").unwrap();
+        // A directory where the temporary file goes makes every write fail.
+        for name in ["camp.ron.kept-1", "camp.ron"] {
+            let tmp = beside(&dir.0.join(name), &format!("tmp-{}", std::process::id()));
+            fs::create_dir(&tmp).unwrap();
+            assert!(write(&path, &text(10.0)).is_err(), "{name}");
+            assert_eq!(dir.read("camp.ron"), b"V9(())");
+            fs::remove_dir(&tmp).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_save_stays_a_link() {
+        let dir = Dir::new("link");
+        fs::create_dir(dir.0.join("elsewhere")).unwrap();
+        let target = dir.0.join("elsewhere/camp.ron");
+        let path = dir.0.join("camp.ron");
+        fs::write(&target, text(10.0)).unwrap();
+        std::os::unix::fs::symlink("elsewhere/camp.ron", &path).unwrap();
+        write(&path, &text(20.0)).unwrap();
+        assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), text(20.0).as_bytes());
+        assert_eq!(dir.read("camp.ron.bak"), text(10.0).as_bytes());
+    }
+
+    #[test]
+    fn a_read_only_save_is_not_replaced() {
+        let dir = Dir::new("readonly");
+        let path = dir.0.join("camp.ron");
+        fs::write(&path, text(10.0)).unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).unwrap();
+        assert!(write(&path, &text(20.0)).is_err());
+        assert_eq!(dir.read("camp.ron"), text(10.0).as_bytes());
+        assert_eq!(dir.files(), ["camp.ron"]);
+    }
+
+    /// Written by each build's own code: `main` before and after #27, the head of each Stage 2
+    /// pull request, and the combined Stage 2 build.
+    const WRITTEN_BY: [(&str, &str); 7] = [
+        (
+            "main aed4b56",
+            include_str!("../fixtures/saves/main-aed4b56.ron"),
+        ),
+        (
+            "main 998635a",
+            include_str!("../fixtures/saves/main-998635a.ron"),
+        ),
+        (
+            "#26 a209f74",
+            include_str!("../fixtures/saves/pr26-a209f74.ron"),
+        ),
+        (
+            "#28 e15439c",
+            include_str!("../fixtures/saves/pr28-e15439c.ron"),
+        ),
+        (
+            "#29 4ef2288",
+            include_str!("../fixtures/saves/pr29-4ef2288.ron"),
+        ),
+        (
+            "#30 7ee249d",
+            include_str!("../fixtures/saves/pr30-7ee249d.ron"),
+        ),
+        (
+            "stage2 03c5f3c",
+            include_str!("../fixtures/saves/stage2-03c5f3c.ron"),
+        ),
+    ];
+
+    #[test]
+    fn saves_from_other_builds_load() {
+        for (build, text) in WRITTEN_BY {
+            let sim = save::from_str(text).unwrap_or_else(|e| panic!("{build}: {e}"));
+            assert_eq!(sim.clock.seconds, 32500, "{build}");
+            assert_eq!(sim.player_position(), [1.5, 0.5, -3.25], "{build}");
+            assert_eq!(sim.fires.len(), 1, "{build}");
+            assert!(sim.taken.contains(&3), "{build}");
+        }
+    }
+
+    #[test]
+    fn saving_over_any_of_them_keeps_it() {
+        for (i, (build, text)) in WRITTEN_BY.into_iter().enumerate() {
+            let dir = Dir::new(&format!("over-{i}"));
+            let path = dir.0.join("camp.ron");
+            fs::write(&path, text).unwrap();
+            let mine = save::to_string(&save::from_str(text).unwrap()).unwrap();
+            write(&path, &mine).unwrap();
+            write(&path, &mine).unwrap();
+            let kept = dir.files().iter().any(|f| dir.read(f) == text.as_bytes());
+            assert!(kept || mine == text, "{build}: {:?}", dir.files());
+        }
+    }
+
+    /// A save with quest and journal progress in the format `main` writes today (f5fdd79) is not
+    /// another build's, so saving over it keeps only the backup.
+    #[test]
+    fn a_save_with_quest_progress_is_its_own() {
+        let text = include_str!("../fixtures/saves/main-f5fdd79.ron");
+        assert!(text.contains("cold_hearth") && text.contains("tracked: Some"));
+        let dir = Dir::new("quests");
+        let path = dir.0.join("camp.ron");
+        fs::write(&path, text).unwrap();
+        write(&path, text).unwrap();
+        assert_eq!(dir.files(), ["camp.ron", "camp.ron.bak"]);
+    }
+
+    #[test]
+    fn a_cut_off_file_and_an_unknown_version_are_refused_and_kept() {
+        for (name, bytes) in [
+            ("cut", include_str!("../fixtures/saves/cut-off.ron")),
+            (
+                "version",
+                include_str!("../fixtures/saves/unknown-version.ron"),
+            ),
+        ] {
+            assert!(save::from_str(bytes).is_err(), "{name}");
+            let dir = Dir::new(name);
+            let path = dir.0.join("camp.ron");
+            fs::write(&path, bytes).unwrap();
+            write(&path, &text(10.0)).unwrap();
+            write(&path, &text(20.0)).unwrap();
+            assert_eq!(dir.read("camp.ron.kept-1"), bytes.as_bytes(), "{name}");
+        }
+    }
+}
