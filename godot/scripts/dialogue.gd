@@ -71,7 +71,8 @@ static func _check_conditions(d: Dictionary, out: PackedStringArray) -> void:
 	for c: Dictionary in d.get("when", []):
 		var flag := c.has("flag") and c.keys().all(func(k): return k in ["flag", "value"])
 		var quest: bool = c.has("quest") and c.size() == 2 and (c.has("state") or c.has("stage"))
-		if not (flag or quest):
+		var item: bool = c.has("item") and c.size() == 1
+		if not (flag or quest or item):
 			out.append("unknown condition %s" % [c])
 
 
@@ -80,12 +81,20 @@ static func _holds(sim: SimWorld, conditions: Array) -> bool:
 		if c.has("flag"):
 			if sim.flags().has(c["flag"]) != c.get("value", true):
 				return false
+		elif c.has("item"):
+			if not _carries(sim, c["item"]):
+				return false
 		elif c.has("state"):
 			if sim.quest_state(c["quest"]) != c["state"]:
 				return false
 		elif sim.quest_stage(c["quest"]) != c["stage"]:
 			return false
 	return true
+
+
+## In the pockets or the pack being worn; one left lying, or still owed, is not carried.
+static func _carries(sim: SimWorld, item: String) -> bool:
+	return (sim.stacks(false) + sim.stacks(true)).any(func(s): return s["name"] == item)
 
 
 ## The first entry whose conditions hold, so list the most specific first.
@@ -106,6 +115,9 @@ func choices(sim: SimWorld, node: String) -> Array:
 
 ## Does what `choice` says and returns the node it leads to, "" to end the talk.
 func choose(sim: SimWorld, choice: Dictionary) -> String:
+	# The reply may have stopped being true since it was put on screen.
+	if not _holds(sim, choice.get("when", [])):
+		return ""
 	for action: Dictionary in choice.get("do", []):
 		if action.has("set_flag"):
 			sim.report_event("flag", action["set_flag"], 1)

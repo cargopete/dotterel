@@ -23,7 +23,8 @@ spot and an evening spot, and walks between them when the village lamps come on 
   first. The last has no `when`.
 - A choice without `to` ends the conversation. Every node needs one choice without `when`.
 - Conditions: `{"flag": f}`, `{"flag": f, "value": false}`, `{"quest": id, "state": s}` (`""`,
-  `"active"`, `"completed"`, `"failed"`), `{"quest": id, "stage": s}`.
+  `"active"`, `"completed"`, `"failed"`), `{"quest": id, "stage": s}`, `{"item": name}` (carried in the
+  pockets or a worn pack).
 - Actions in `do`: `{"set_flag": f}` and `{"start_quest": id}`. Starting a quest also counts as
   talking to that villager.
 

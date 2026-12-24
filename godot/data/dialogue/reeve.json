@@ -75,7 +75,7 @@
     "tally_found": {
       "line": "Word is my tally book has turned up. Put it on the table, or tell me why not.",
       "choices": [
-        { "text": "Here's your book.", "do": [{ "set_flag": "tally_give_reeve" }], "to": "tally_given" },
+        { "text": "Here's your book.", "when": [{ "item": "tally book" }], "do": [{ "set_flag": "tally_give_reeve" }], "to": "tally_given" },
         { "text": "About that stove.", "when": [{ "quest": "cold_hearth", "state": "" }], "to": "greet" },
         { "text": "Not yet." }
       ]

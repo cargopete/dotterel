@@ -8,7 +8,7 @@ extends SceneTree
 const TALLY := "reeves_tally"
 const SAVE := "user://quest_playthrough.ron"
 ## A script error ends only its coroutine, so count the branches that got to the end.
-const BRANCHES := 3
+const BRANCHES := 5
 
 var _failures := 0
 var _finished := 0
@@ -305,6 +305,83 @@ func _keep_branch() -> void:
 	_finished += 1
 
 
+## Throws the book down with the button in the inventory.
+func _drop_the_book() -> void:
+	await _key(KEY_I)
+	for row: Node in _main.inventory_panel.find_children("*", "HBoxContainer", true, false):
+		var labels := row.find_children("*", "Label", false, false)
+		if labels.is_empty() or not labels[0].text.begins_with("Tally Book"):
+			continue
+		for b: Button in row.find_children("*", "Button", false, false):
+			if b.text == "Drop":
+				b.pressed.emit()
+		break
+	await _key(KEY_I)
+	_check(_count("tally book") == 0, "the book is thrown down")
+
+
+## Talks to both without the book, pressing the first reply as someone handing it over would.
+func _try_both_without_the_book(label: String) -> void:
+	for id: String in ["reeve", "innkeeper"]:
+		await _talk(id)
+		var offered: Array = _panel.speaker.dialogue.choices(_sim, _panel.node).map(func(c): return c.get("to", ""))
+		_check(_panel.node == "tally_found" and not offered.has("tally_given") and not offered.has("tally_keep"),
+				"%s: the %s is offered no hand-in" % [label, id])
+		await _key(KEY_1)
+		_panel.close()
+	_check(_stage() == "found" and _sim.coin() == 0 and not _sim.flags().has("tally_give_reeve")
+			and not _sim.flags().has("tally_keep"), "%s: nothing is chosen" % label)
+
+
+## Thrown down before either of them is asked; only the choice made with it in hand counts.
+func _dropped_book_branch() -> void:
+	print("--- the book is dropped before the hand-in")
+	await _start()
+	await _take_the_quest()
+	await _reach_the_camp()
+	await _search_the_chest()
+	await _drop_the_book()
+	var at := _player.global_position
+	await _try_both_without_the_book("dropped")
+	await _stand_at(at.x, at.z)
+	await _key(KEY_E)
+	await _frames(10)
+	_check(_count("tally book") == 1 and _stage() == "found" and _sim.coin() == 0,
+			"picking it up finishes nothing: '%s'" % _stage())
+	await _talk("innkeeper")
+	await _reply("tally_keep")
+	_check(_stage() == "kept" and _sim.coin() == 0, "and it is kept when Bram is told so")
+	await _reply("")
+	_finished += 1
+
+
+## Full pockets put the book in the pack, and the pack stays at the camp.
+func _pack_left_branch() -> void:
+	print("--- the book is left behind in the pack")
+	await _start()
+	await _take_the_quest()
+	await _reach_the_camp()
+	for i in 3:
+		_sim.pick_up(1000 + i, "firewood")
+	await _search_the_chest()
+	var in_pack: bool = _sim.stacks(true).any(func(s): return s["name"] == "tally book")
+	_check(_stage() == "found" and in_pack, "the book goes into the pack")
+	var at := _player.global_position
+	await _key(KEY_G)
+	_check(_count("tally book") == 0, "the pack is left")
+	await _try_both_without_the_book("left in the pack")
+	await _stand_at(at.x, at.z)
+	await _key(KEY_G)
+	await _frames(10)
+	_check(_count("tally book") == 1 and _stage() == "found" and _sim.coin() == 0,
+			"taking the pack back finishes nothing: '%s'" % _stage())
+	await _talk("reeve")
+	await _reply("tally_given")
+	_check(_stage() == "returned" and _sim.coin() == 15, "and it can then be returned")
+	await _reply("")
+	_finished += 1
+
+
 ## He is dead before anyone asks for the book, so the chest is the only way left to it.
 func _early_kill_branch() -> void:
 	print("--- the bandit dies before the quest asks")
@@ -332,6 +409,8 @@ func _run() -> void:
 		_stills = args[0]
 	await _return_branch()
 	await _keep_branch()
+	await _dropped_book_branch()
+	await _pack_left_branch()
 	await _early_kill_branch()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
 	_check(_finished == BRANCHES, "every branch ran to the end (%d of %d)" % [_finished, BRANCHES])

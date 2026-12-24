@@ -68,7 +68,7 @@
     "tally_found": {
       "line": "Is that what I think it is? I'm not looking. What happens to it now?",
       "choices": [
-        { "text": "It stays in my pack.", "do": [{ "set_flag": "tally_keep" }], "to": "tally_keep" },
+        { "text": "It stays in my pack.", "when": [{ "item": "tally book" }], "do": [{ "set_flag": "tally_keep" }], "to": "tally_keep" },
         { "text": "Still deciding." }
       ]
     },
