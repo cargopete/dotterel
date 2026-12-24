@@ -55,6 +55,10 @@ func _ready() -> void:
 			continue
 		var s := rng.randf_range(scale_range.x, scale_range.y)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s))
+		# Checked after the draws above, so nothing else on the map moves.
+		var bed := VillageLayout.INN_BED_CLEAR
+		if not solid and Vector2(x - bed.x, z - bed.y).length() < bed.z:
+			continue
 		spots.append(Transform3D(basis, Vector3(x, h - sink, z)))
 	for p: Array in pieces:
 		var mm := MultiMesh.new()

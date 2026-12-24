@@ -3,9 +3,15 @@ extends CanvasLayer
 
 const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
 LMB, J or F swing   RMB or K guard; raise it when he lights up to parry
-E pick up   1 eat   2 drink   C fire   G drop pack   R rest
+E pick up, loot, cook at a fire   I or Tab inventory   G pack down or up
+1 eat   2 drink   C fire   R rest   E at a bed or bedroll to sleep
 F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
 const TARGET_RANGE := 16.0
+const EFFECT_COLOURS := {
+	"Warmed": Color(0.75, 0.36, 0.1),
+	"Invigorated": Color(0.2, 0.5, 0.25),
+	"Sick": Color(0.45, 0.45, 0.1),
+}
 
 var sim: SimWorld
 var player: Player
@@ -16,6 +22,11 @@ var _health: Bar
 var _stamina: Bar
 var _guard: Bar
 var _label: Label
+var _clock: Label
+var _warmth: Bar
+var _warmth_label: Label
+var _fatigue: Bar
+var _fatigue_label: Label
 var _help: Label
 var _message: Label
 var _message_t := 0.0
@@ -24,6 +35,9 @@ var _target_health: Bar
 var _target_stability: Bar
 var _pain: ColorRect
 var _told_about_pack := false
+## Effect name to its badge.
+var _badges := {}
+var _spoiled := 0
 
 
 func _ready() -> void:
@@ -43,6 +57,38 @@ func _ready() -> void:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		box.add_child(b)
 	_label = _make_label(box, 16)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	for effect: String in EFFECT_COLOURS:
+		var back := StyleBoxFlat.new()
+		back.bg_color = EFFECT_COLOURS[effect]
+		back.set_content_margin_all(5)
+		back.set_corner_radius_all(5)
+		var badge := PanelContainer.new()
+		badge.add_theme_stylebox_override("panel", back)
+		_make_label(badge, 15)
+		badge.hide()
+		row.add_child(badge)
+		_badges[effect] = badge
+
+	var sky := VBoxContainer.new()
+	sky.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	sky.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	sky.offset_right = -16
+	sky.offset_top = 16
+	add_child(sky)
+	_clock = _make_label(sky, 24)
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_warmth = Bar.make(Vector2(180, 10), Color(0.9, 0.5, 0.15))
+	_warmth.size_flags_horizontal = Control.SIZE_SHRINK_END
+	sky.add_child(_warmth)
+	_warmth_label = _make_label(sky, 16)
+	_warmth_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fatigue = Bar.make(Vector2(180, 10), Color(0.6, 0.5, 0.8))
+	_fatigue.size_flags_horizontal = Control.SIZE_SHRINK_END
+	sky.add_child(_fatigue)
+	_fatigue_label = _make_label(sky, 16)
+	_fatigue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_target_box = VBoxContainer.new()
 	_target_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -113,7 +159,24 @@ func _target() -> Bandit:
 	return best
 
 
+## A badge with the game minutes left for each buff or sickness, and a word when food turns.
+func _update_food() -> void:
+	var left := {}
+	for effect: Dictionary in sim.effects():
+		left[effect["name"]] = effect["minutes"]
+	for effect: String in _badges:
+		var badge: PanelContainer = _badges[effect]
+		badge.visible = left.has(effect)
+		if badge.visible:
+			(badge.get_child(0) as Label).text = "%s %d:%02d" % [effect, left[effect] / 60, left[effect] % 60]
+	var spoiled := sim.spoiled()
+	if spoiled > _spoiled:
+		flash("Some of your food has spoiled.")
+	_spoiled = spoiled
+
+
 func _process(delta: float) -> void:
+	_update_food()
 	_message_t -= delta
 	_message.visible = _message_t > 0.0
 	_pain.color.a = move_toward(_pain.color.a, 0.0, 0.8 * delta)
@@ -137,8 +200,17 @@ func _process(delta: float) -> void:
 	var n := sim.needs()
 	var t := sim.temperature()
 	var statuses := sim.statuses()
+	var warmth := sim.warmth()
+	var thermal := sim.thermal()
+	_clock.text = sim.clock_text()
+	_warmth.set_values(warmth)
+	_warmth.fill_colour = Color(0.9, 0.5, 0.15) if thermal == "Comfortable" or thermal == "Hot" else Color(0.35, 0.6, 0.9)
+	_warmth_label.text = "Warmth %.0f%%   %s" % [warmth * 100.0, thermal]
+	var fatigue: float = 1.0 - n[2] / 1000.0
+	_fatigue.set_values(fatigue)
+	_fatigue_label.text = "Fatigue %.0f%%%s" % [fatigue * 100.0, "   Tired" if statuses.has("Tired") else ""]
 	_label.text = "\n".join([
-		"%s    %.0f °C, feels %.0f °C" % [sim.clock_text(), t[0], t[1]],
+		"%.0f °C, feels %.0f °C" % [t[0], t[1]],
 		"Food %.0f%%   Drink %.0f%%   Rest %.0f%%   Blade %.0f%%" % [n[0] / 10.0, n[1] / 10.0, n[2] / 10.0, sim.weapon_durability()],
 		"Status: %s" % (", ".join(statuses) if statuses.size() > 0 else "fine"),
 		sim.inventory_text(),

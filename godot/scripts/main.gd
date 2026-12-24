@@ -4,8 +4,22 @@ const SAVE_PATH := "user://camp.ron"
 const DANGER := 1.0
 const PICKUP_COUNT := 14
 const INTERACT_RANGE := 2.0
-const CAMP_ENEMY_RANGE := 20.0
 const ROAMER_HOME := Vector3(20, 0, -25)
+## What lies about near Hollin Bridge, as [item, x, z]. Their pickup ids follow the firewood's, so
+## only ever append.
+const BRIDGE_PICKUPS := [
+	["herbs", -4.5, 14.0],
+	["herbs", -5.4, 15.4],
+	["firewood", 4.5, 14.2],
+	["water skin", 3.6, 16.0],
+	["berries", -3.8, 32.5],
+	["ration", 4.2, 33.0],
+	["raw meat", -5.0, 3.0],
+	["raw meat", -7.5, 3.0],
+	["berries", -5.0, 5.5],
+	["berries", -7.5, 5.5],
+	["bread", -5.0, 8.0],
+]
 
 var sim: SimWorld
 var terrain: Terrain
@@ -13,17 +27,20 @@ var player: Player
 var dummy: Dummy
 var hud: Hud
 var rest_menu: RestMenu
+var inventory_panel: InventoryPanel
+var cook_menu: CookMenu
 var sound: Soundscape
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
 
 var _fire_nodes: Array[Node3D] = []
 var _pack_node: Node3D
+var _bedroll_node: Node3D
+## Bag id to the sack drawn for it.
+var _bag_nodes := {}
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
-var _sun: DirectionalLight3D
-var _sky_mat: PanoramaSkyMaterial
-var _env: Environment
+var day_night: DayNight
 
 ## Set to an hour (0-24) to light the world for that time instead of the sim clock, for vistas.
 var lighting_hour_override := -1.0
@@ -33,9 +50,11 @@ func _ready() -> void:
 	sim = SimWorld.new()
 	sim.name = "SimWorld"
 	add_child(sim)
-	_env = ($WorldEnvironment as WorldEnvironment).environment
-	_sky_mat = _env.sky.sky_material
-	_sun = $Sun
+	day_night = DayNight.new()
+	day_night.env = ($WorldEnvironment as WorldEnvironment).environment
+	day_night.sun = $Sun
+	day_night.lanterns = $Village/Lanterns
+	add_child(day_night)
 	terrain = $Terrain
 
 	sound = Soundscape.new()
@@ -59,6 +78,10 @@ func _ready() -> void:
 	_place_pickups()
 	_pack_node = _pack_mesh()
 	add_child(_pack_node)
+	_bedroll_node = _bed_mesh(Color(0.42, 0.2, 0.16), 0.1)
+	_bedroll_node.hide()
+	add_child(_bedroll_node)
+	_place_inn_bed()
 	spawn_bandit(_on_ground(ROAMER_HOME), false)
 
 	hud = Hud.new()
@@ -72,21 +95,29 @@ func _ready() -> void:
 	rest_menu.danger = DANGER
 	rest_menu.rested.connect(_on_rested)
 	rest_menu.closed.connect(_on_menu_closed)
+	rest_menu.roll_up_requested.connect(_on_roll_up)
 	add_child(rest_menu)
+
+	inventory_panel = InventoryPanel.new()
+	inventory_panel.sim = sim
+	inventory_panel.can_open = func(): return player.controls_enabled
+	inventory_panel.opened.connect(_take_controls)
+	inventory_panel.closed.connect(_on_menu_closed)
+	inventory_panel.used.connect(_flash_eaten)
+	inventory_panel.thrown.connect(func(item): hud.flash("You drop the %s." % item))
+	inventory_panel.pack_drop_requested.connect(_on_panel_pack_drop)
+	inventory_panel.bedroll_requested.connect(_on_bedroll_used)
+	add_child(inventory_panel)
+
+	cook_menu = CookMenu.new()
+	cook_menu.sim = sim
+	cook_menu.cooked.connect(_on_cooked)
+	cook_menu.closed.connect(_on_menu_closed)
+	add_child(cook_menu)
 
 
 func _process(_delta: float) -> void:
-	# Sun up at 06:00, down at 18:00. Low sun is warm; the light only fades close to the horizon.
-	var hour := sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override
-	var angle := (hour - 6.0) / 12.0 * PI
-	var daylight := clampf(sin(angle) * 2.5, 0.0, 1.0)
-	var warmth := 1.0 - clampf(sin(angle) * 1.8, 0.0, 1.0)
-	_sun.rotation = Vector3(-clampf(angle, 0.05, PI - 0.05), -0.6, 0)
-	_sun.light_energy = 1.5 * daylight
-	_sun.light_color = Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.72, 0.45), warmth)
-	_sky_mat.energy_multiplier = 0.06 + 0.94 * daylight
-	_env.ambient_light_energy = 0.12 + 0.88 * daylight
-	_env.fog_light_color = Color(0.05, 0.06, 0.09).lerp(Color(0.88, 0.76, 0.64).lerp(Color(0.72, 0.78, 0.82), 1.0 - warmth), daylight)
+	day_night.show_hour(sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override)
 
 
 func _physics_process(_delta: float) -> void:
@@ -111,49 +142,171 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("interact"):
 		interact()
 	elif event.is_action_pressed("eat"):
-		hud.flash("You eat a ration." if sim.consume("ration") else "Nothing to eat within reach.")
+		eat(sim.best_food(), "Nothing fit to eat within reach.")
 	elif event.is_action_pressed("drink"):
-		hud.flash("You drink." if sim.consume("water") else "Nothing to drink within reach.")
+		drink()
 	elif event.is_action_pressed("build_fire"):
 		hud.flash("You build a fire." if sim.build_fire() else "A fire takes two firewood, within reach.")
 	elif event.is_action_pressed("drop_pack"):
-		var dropped := sim.drop_pack()
-		if dropped:
-			sound.cue("pack", player.global_position)
-		hud.flash("You drop the pack." if dropped else "No pack on your back.")
+		if not drop_pack() and not take_pack():
+			hud.flash("Your pack is out of reach.")
 	elif event.is_action_pressed("mute"):
 		hud.flash("Sound off." if sound.toggle_mute() else "Sound on.")
 	elif event.is_action_pressed("rest"):
 		open_rest()
 
 
+## Eats or drinks one of `item`; "" means there is nothing suitable.
+func eat(item: String, otherwise: String) -> void:
+	var result := sim.eat(item) if item != "" else ""
+	if result == "":
+		hud.flash(otherwise)
+	else:
+		_flash_eaten(item, result)
+
+
+## Water first, then the water skin.
+func drink() -> void:
+	for item: String in ["water", "water skin"]:
+		var result := sim.eat(item)
+		if result != "":
+			_flash_eaten(item, result)
+			return
+	hud.flash("Nothing to drink within reach.")
+
+
+func _flash_eaten(item: String, result: String) -> void:
+	var verb := "drink" if item.begins_with("water") else "use" if item == "herbs" else "eat"
+	var text := "You %s the %s." % [verb, item]
+	if result.begins_with("stale"):
+		text += " It has gone stale."
+	elif result.begins_with("spoiled"):
+		text += " It had spoiled."
+	if result.ends_with("+sick"):
+		text += " You feel sick."
+	hud.flash(text)
+
+
+func open_cooking() -> void:
+	_take_controls()
+	cook_menu.open()
+
+
+func _on_cooked(item: String) -> void:
+	sound.cue("pickup", player.global_position)
+	hud.flash("You cook %s." % item)
+
+
+func drop_pack() -> bool:
+	if not sim.drop_pack():
+		return false
+	sound.cue("pack", player.global_position)
+	hud.flash("You drop the pack.")
+	return true
+
+
+func take_pack() -> bool:
+	if not sim.pick_up_pack():
+		return false
+	sound.cue("pack", player.global_position)
+	hud.flash("You shoulder the pack.")
+	return true
+
+
+func _on_panel_pack_drop() -> void:
+	drop_pack()
+	_sync_world()
+	inventory_panel.refresh()
+
+
+## The pack first, then a bag, then whatever else lies within reach, then the bed or the fire,
+## whichever is closer.
 func interact() -> void:
-	if sim.pick_up_pack():
-		sound.cue("pack", player.global_position)
-		hud.flash("You shoulder the pack.")
+	if take_pack():
+		return
+	for id: int in sim.bag_ids():
+		if sim.bag_position(id).distance_to(player.global_position) > INTERACT_RANGE:
+			continue
+		var taken := sim.loot(id)
+		if taken.is_empty():
+			hud.flash("No room for any of it.")
+		else:
+			sound.cue("pickup", player.global_position)
+			hud.flash("You take %s." % ", ".join(taken))
 		return
 	for i in pickups.size():
 		var node := pickups[i]
 		if not node.visible or node.global_position.distance_to(player.global_position) > INTERACT_RANGE:
 			continue
-		if sim.pick_up(i, "firewood"):
+		var item: String = node.get_meta("item")
+		if sim.pick_up(i, item):
 			node.hide()
 			sound.cue("pickup", node.global_position)
-			hud.flash("Firewood.")
+			hud.flash("You pick up %s." % item)
 		else:
 			hud.flash("No room for it.")
 		return
+	var bed := _bed_distance()
+	if sim.near_fire() and _fire_distance() < bed:
+		open_cooking()
+	elif bed < INF:
+		open_rest()
+
+
+## Across the ground to the bed or bedroll in reach; INF if there is neither.
+func _bed_distance() -> float:
+	match sim.shelter():
+		"bed":
+			return _flat_distance(sim.inn_bed())
+		"bedroll":
+			return _flat_distance(sim.bedroll()[0])
+	return INF
+
+
+func _fire_distance() -> float:
+	var best := INF
+	for at in sim.fires():
+		best = minf(best, _flat_distance(at))
+	return best
+
+
+func _flat_distance(at: Vector3) -> float:
+	return Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length()
 
 
 func open_rest() -> void:
-	for b in bandits:
-		if b.state != Bandit.State.IDLE and b.state != Bandit.State.DEAD \
-				and b.global_position.distance_to(player.global_position) < CAMP_ENEMY_RANGE:
-			hud.flash("You cannot rest with enemies about.")
-			return
+	if sim.enemy_near():
+		hud.flash("You cannot rest with enemies about.")
+		return
+	_take_controls()
+	rest_menu.open()
+
+
+## `Use` on the bedroll in the inventory: unroll it here and lie down.
+func _on_bedroll_used() -> void:
+	if sim.bedroll().size() > 0 or not sim.lay_bedroll():
+		hud.flash("Your bedroll is already laid out.")
+		return
+	inventory_panel.close()
+	sound.cue("pack", player.global_position)
+	hud.flash("You lay out your bedroll.")
+	_sync_world()
+	open_rest()
+
+
+func _on_roll_up() -> void:
+	if sim.roll_up_bedroll():
+		sound.cue("pack", player.global_position)
+		hud.flash("You roll up your bedroll.")
+		_sync_world()
+	else:
+		hud.flash("No room for your bedroll.")
+
+
+## For a menu: the player stands and the mouse is free, while the world carries on.
+func _take_controls() -> void:
 	player.controls_enabled = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	rest_menu.open()
 
 
 func _on_menu_closed() -> void:
@@ -162,13 +315,18 @@ func _on_menu_closed() -> void:
 
 
 func _on_rested(sleep: int, guard: int, repair: int) -> void:
-	var r := sim.rest(sleep, guard, repair, DANGER)
-	if r[1] == 1:
-		var angle := randf() * TAU
-		spawn_bandit(_on_ground(player.global_position + Vector3(cos(angle), 0, sin(angle)) * 7.0), true)
-		hud.flash("Ambushed after %d hours." % r[0])
-	else:
-		hud.flash("You rest %d hours." % r[0])
+	var r := sim.rest(sleep, guard, repair, rest_menu.danger)
+	match r[1]:
+		1:
+			var angle := randf() * TAU
+			spawn_bandit(_on_ground(player.global_position + Vector3(cos(angle), 0, sin(angle)) * 7.0), true)
+			hud.flash("Ambushed after %d hours." % r[0])
+		2:
+			hud.flash("You cannot rest with enemies about.")
+		3:
+			hud.flash("The cold wakes you after %d hours." % r[0])
+		_:
+			hud.flash("You rest %d hours." % r[0])
 
 
 func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
@@ -181,7 +339,7 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	# Placed before it enters the tree: a body that starts at the origin and then moves shoves
 	# or carries off a player standing there.
 	b.position = at
-	b.died.connect(func(): hud.flash("The bandit is down."))
+	b.died.connect(func(): hud.flash("The bandit is down. E takes what he carried."))
 	add_child(b)
 	bandits.append(b)
 	sound.follow_bandit(b)
@@ -193,6 +351,9 @@ func _on_defeated() -> void:
 	if _defeat_handled:
 		return
 	_defeat_handled = true
+	inventory_panel.close()
+	cook_menu.close()
+	rest_menu.close()
 	sim.defeat()
 	for b in bandits:
 		if b.get_meta("ambush", false):
@@ -229,6 +390,10 @@ func load_game(path: String = SAVE_PATH) -> bool:
 			spawn_bandit(sim.position(id), false, id)
 	for i in pickups.size():
 		pickups[i].visible = not sim.is_taken(i)
+	# A loaded game may reuse a bag id for a bag somewhere else.
+	for node: Node3D in _bag_nodes.values():
+		node.queue_free()
+	_bag_nodes.clear()
 	_sync_world()
 	return true
 
@@ -245,10 +410,29 @@ func _sync_world() -> void:
 			f.global_position = at
 			sound.attach_loop("fire", f)
 			_fire_nodes.append(f)
+	_sync_bags()
 	var dropped := sim.dropped_pack()
 	_pack_node.visible = dropped.size() > 0
 	if _pack_node.visible:
 		_pack_node.global_position = dropped[0]
+	var bedroll := sim.bedroll()
+	_bedroll_node.visible = bedroll.size() > 0
+	if _bedroll_node.visible:
+		_bedroll_node.global_position = bedroll[0]
+
+
+func _sync_bags() -> void:
+	var ids := sim.bag_ids()
+	for id: int in _bag_nodes.keys():
+		if not ids.has(id):
+			_bag_nodes[id].queue_free()
+			_bag_nodes.erase(id)
+	for id: int in ids:
+		if not _bag_nodes.has(id):
+			var node := _bag_mesh()
+			add_child(node)
+			node.global_position = sim.bag_position(id)
+			_bag_nodes[id] = node
 
 
 func _on_ground(at: Vector3) -> Vector3:
@@ -279,7 +463,72 @@ func _place_pickups() -> void:
 		node.rotation = Vector3(0, rng.randf() * TAU, PI / 2)
 		add_child(node)
 		node.global_position = Vector3(at.x, terrain.height_at(at.x, at.z) + 0.1, at.z)
+		node.set_meta("item", "firewood")
 		pickups.append(node)
+	for entry: Array in BRIDGE_PICKUPS:
+		var node := _item_mesh(entry[0])
+		add_child(node)
+		node.global_position = Vector3(entry[1], terrain.height_at(entry[1], entry[2]) + 0.12, entry[2])
+		node.set_meta("item", entry[0])
+		pickups.append(node)
+
+
+func _item_mesh(item: String) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	match item:
+		"raw meat", "bread":
+			var m := BoxMesh.new()
+			m.size = Vector3(0.34, 0.16, 0.22)
+			node.mesh = m
+			mat.albedo_color = Color(0.7, 0.22, 0.2) if item == "raw meat" else Color(0.82, 0.6, 0.28)
+		"herbs":
+			var m := CylinderMesh.new()
+			m.top_radius = 0.28
+			m.bottom_radius = 0.04
+			m.height = 0.7
+			node.mesh = m
+			mat.albedo_color = Color(0.3, 0.55, 0.22)
+		"firewood":
+			var m := CylinderMesh.new()
+			m.top_radius = 0.1
+			m.bottom_radius = 0.12
+			m.height = 0.9
+			node.mesh = m
+			node.rotation.z = PI / 2
+			mat.albedo_color = Color(0.36, 0.25, 0.16)
+		"ration":
+			var m := BoxMesh.new()
+			m.size = Vector3(0.3, 0.18, 0.22)
+			node.mesh = m
+			mat.albedo_color = Color(0.72, 0.62, 0.42)
+		_:
+			var m := SphereMesh.new()
+			m.radius = 0.17
+			m.height = 0.3
+			node.mesh = m
+			mat.albedo_color = Color(0.55, 0.12, 0.2) if item == "berries" else Color(0.42, 0.27, 0.14)
+	# A faint glow, so a small thing can be found in long grass.
+	mat.emission_enabled = true
+	mat.emission = mat.albedo_color
+	mat.emission_energy_multiplier = 0.5
+	node.material_override = mat
+	return node
+
+
+func _bag_mesh() -> Node3D:
+	var sack := MeshInstance3D.new()
+	var m := SphereMesh.new()
+	m.radius = 0.28
+	m.height = 0.4
+	sack.mesh = m
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.45, 0.35, 0.22)
+	sack.material_override = mat
+	sack.position.y = 0.2
+	var root := Node3D.new()
+	root.add_child(sack)
+	return root
 
 
 func _pack_mesh() -> Node3D:
@@ -294,6 +543,42 @@ func _pack_mesh() -> Node3D:
 	var root := Node3D.new()
 	root.add_child(node)
 	root.hide()
+	return root
+
+
+## The inn's bed stands outside under its sign, on the south side of the square. No collider, so
+## nobody gets stuck on it.
+func _place_inn_bed() -> void:
+	var at := sim.inn_bed()
+	var bed := _bed_mesh(Color(0.6, 0.16, 0.14), 0.45)
+	add_child(bed)
+	bed.global_position = Vector3(at.x, terrain.height_at(at.x, at.z), at.z)
+	bed.rotation.y = PI / 2
+	var sign_text := Label3D.new()
+	sign_text.text = "Inn bed"
+	sign_text.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign_text.pixel_size = 0.006
+	sign_text.outline_size = 8
+	sign_text.position.y = 1.5
+	bed.add_child(sign_text)
+
+
+## A mattress or bedroll `height` thick with a pillow at one end.
+func _bed_mesh(blanket: Color, height: float) -> Node3D:
+	var root := Node3D.new()
+	for part: Array in [
+		[Vector3(0.8, height, 1.9), Vector3(0, height / 2, 0), blanket],
+		[Vector3(0.6, 0.12, 0.35), Vector3(0, height + 0.05, -0.7), Color(0.85, 0.82, 0.72)],
+	]:
+		var node := MeshInstance3D.new()
+		var m := BoxMesh.new()
+		m.size = part[0]
+		node.mesh = m
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = part[2]
+		node.material_override = mat
+		node.position = part[1]
+		root.add_child(node)
 	return root
 
 

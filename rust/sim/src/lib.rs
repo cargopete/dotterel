@@ -3,6 +3,7 @@
 pub mod attacks;
 pub mod clock;
 pub mod combat;
+pub mod food;
 pub mod inventory;
 pub mod modifiers;
 pub mod needs;
@@ -14,4 +15,4 @@ pub mod temperature;
 pub mod vitals;
 mod world;
 
-pub use world::{Actor, ActorId, ActorKind, FIRE_RANGE, Fire, HitOutcome, Sim, WEAPON_MAX};
+pub use world::{Actor, ActorId, ActorKind, Fire, HitOutcome, Sim, WEAPON_MAX};

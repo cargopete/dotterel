@@ -1,9 +1,11 @@
+use crate::food::Effect;
 use crate::inventory::{DodgePenalty, Inventory, pack};
 use crate::needs::Needs;
 use crate::temperature::Thermal;
 use crate::vitals::THIRST_BURN_MULTIPLIER;
 
 const ENCUMBERED_LOAD: f32 = 0.75;
+const OVERLOADED_SPEED: f32 = 0.6;
 
 /// Everything the player's statuses do, folded into one place every system reads.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +71,7 @@ pub fn player(needs: &Needs, thermal: Thermal, inv: &Inventory) -> Modifiers {
     }
     if let Some(p) = inv.worn() {
         let def = pack(p.id);
+        m.stamina_regen *= def.stamina_regen;
         m.move_speed *= def.move_speed;
         match def.dodge {
             DodgePenalty::Free => {}
@@ -83,7 +86,25 @@ pub fn player(needs: &Needs, thermal: Thermal, inv: &Inventory) -> Modifiers {
         m.move_speed *= 0.85;
         m.statuses.push("Encumbered");
     }
+    if inv.overloaded() {
+        m.move_speed *= OVERLOADED_SPEED;
+        m.statuses.push("Overloaded");
+    }
     m
+}
+
+/// Folds in what the last meals left behind. `Warmed` also raises the felt temperature.
+pub fn apply(m: &mut Modifiers, effect: Effect) {
+    match effect {
+        Effect::Warmed => {}
+        Effect::Invigorated => m.stamina_regen *= 1.25,
+        Effect::Sick => {
+            m.stamina_regen *= 0.5;
+            m.food_drain *= 1.5;
+            m.drink_drain *= 1.5;
+        }
+    }
+    m.statuses.push(effect.as_str());
 }
 
 #[cfg(test)]
@@ -99,6 +120,20 @@ mod tests {
         let free = player(&Needs::default(), Thermal::Comfortable, &inv);
         assert!(free.dodge_iframes);
         assert!(free.move_speed > worn.move_speed);
+        assert!(free.stamina_regen > worn.stamina_regen);
+    }
+
+    #[test]
+    fn overload_slows_movement() {
+        let mut inv = Inventory::starting();
+        inv.drop_pack([0.0; 3]);
+        let light = player(&Needs::default(), Thermal::Comfortable, &inv);
+        while inv.add(crate::inventory::ItemId::Water, 1) && !inv.overloaded() {}
+        assert!(!inv.overloaded(), "whole kilos stop exactly at the limit");
+        inv.pouch.items.insert(crate::inventory::ItemId::Water, 9);
+        let heavy = player(&Needs::default(), Thermal::Comfortable, &inv);
+        assert!(heavy.move_speed < light.move_speed);
+        assert_eq!(heavy.statuses, ["Overloaded"]);
     }
 
     #[test]

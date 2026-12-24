@@ -4,10 +4,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sim;
 use crate::clock::WorldClock;
-use crate::inventory::Inventory;
+use crate::food::Effect;
+use crate::inventory::{Inventory, LootBag};
 use crate::needs::Needs;
 use crate::quest::Journal;
 use crate::rng::Rng;
+use crate::temperature::WARMTH_MAX;
 use crate::world::{Actor, ActorId, Fire, WEAPON_MAX};
 
 #[derive(Debug, thiserror::Error)]
@@ -45,8 +47,24 @@ struct SaveV2 {
     taken: BTreeSet<u32>,
     weapon_durability: f32,
     rng: Rng,
+    /// Added after V2 shipped, so older V2 saves load warm.
+    #[serde(default = "full_warmth")]
+    warmth: f32,
+    /// Absent from saves made before looting.
+    #[serde(default)]
+    loot: BTreeMap<u32, LootBag>,
+    /// Absent while there is no buff or sickness, and from older saves.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    effects: BTreeMap<Effect, u64>,
+    /// Absent while the bedroll is rolled up, and from older saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bedroll: Option<[f32; 3]>,
     #[serde(default)]
     journal: Journal,
+}
+
+fn full_warmth() -> f32 {
+    WARMTH_MAX
 }
 
 impl From<SaveV1> for SaveV2 {
@@ -61,6 +79,10 @@ impl From<SaveV1> for SaveV2 {
             taken: BTreeSet::new(),
             weapon_durability: WEAPON_MAX,
             rng: Rng::default(),
+            warmth: WARMTH_MAX,
+            loot: BTreeMap::new(),
+            effects: BTreeMap::new(),
+            bedroll: None,
             journal: Journal::default(),
         }
     }
@@ -77,6 +99,10 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
         taken: sim.taken.clone(),
         weapon_durability: sim.weapon_durability,
         rng: sim.rng,
+        warmth: sim.warmth,
+        loot: sim.loot.clone(),
+        effects: sim.effects.clone(),
+        bedroll: sim.bedroll,
         journal: sim.journal.clone(),
     }));
     Ok(ron::ser::to_string_pretty(
@@ -100,6 +126,10 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
         taken: v.taken,
         weapon_durability: v.weapon_durability,
         rng: v.rng,
+        warmth: v.warmth,
+        loot: v.loot,
+        effects: v.effects,
+        bedroll: v.bedroll,
         journal: v.journal,
         ..Sim::default()
     })
@@ -124,6 +154,7 @@ mod tests {
         sim.pick_up(3, ItemId::Firewood);
         sim.inventory.drop_pack([1.0, 2.0, 3.0]);
         sim.rng.next_u64();
+        sim.drop_item(false, ItemId::Water, 1);
         for _ in 0..50 {
             sim.tick(0.1);
         }
@@ -150,6 +181,63 @@ mod tests {
         assert_eq!(sim.player_position(), [4.0, 0.0, 4.0]);
         assert_eq!(sim.inventory, Inventory::starting());
         assert!(to_string(&sim).unwrap().starts_with("V2("));
+    }
+
+    #[test]
+    fn warmth_is_saved_and_old_saves_load_warm() {
+        let mut sim = Sim {
+            warmth: 37.5,
+            ..Sim::default()
+        };
+        sim.spawn(ActorKind::Player);
+        let text = to_string(&sim).unwrap();
+        assert_eq!(from_str(&text).unwrap().warmth, 37.5);
+        let old: String = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("warmth:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_ne!(old, text);
+        assert_eq!(from_str(&old).unwrap().warmth, WARMTH_MAX);
+    }
+
+    #[test]
+    fn saves_from_before_looting_still_load() {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        let new = to_string(&sim).unwrap();
+        let old = new.replace("    loot: {},\n", "");
+        assert_ne!(old, new);
+        let loaded = from_str(&old).unwrap();
+        assert!(loaded.loot.is_empty());
+        assert_eq!(loaded.inventory, sim.inventory);
+    }
+
+    #[test]
+    fn every_survival_field_survives_a_load() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        let b = sim.spawn(ActorKind::Bandit);
+        sim.apply_hit(b, 999.0, 0.0);
+        sim.inventory.add_at(ItemId::RawMeat, 1, sim.clock.seconds);
+        sim.pick_up(3, ItemId::Berries);
+        sim.build_fire();
+        sim.actor_mut(p).unwrap().position = [1.0, 0.0, 1.0];
+        assert!(sim.lay_bedroll());
+        sim.effects.insert(Effect::Warmed, sim.clock.seconds + 60);
+        sim.warmth = 41.0;
+        sim.needs.rest = 123.0;
+
+        let loaded = from_str(&to_string(&sim).unwrap()).unwrap();
+        assert_eq!(loaded.clock, sim.clock);
+        assert_eq!(loaded.needs, sim.needs);
+        assert_eq!(loaded.warmth, sim.warmth);
+        assert_eq!(loaded.inventory, sim.inventory);
+        assert_eq!(loaded.loot, sim.loot);
+        assert_eq!(loaded.taken, sim.taken);
+        assert_eq!(loaded.effects, sim.effects);
+        assert_eq!(loaded.fires, sim.fires);
+        assert_eq!(loaded.bedroll, Some([1.0, 0.0, 1.0]));
     }
 
     #[test]

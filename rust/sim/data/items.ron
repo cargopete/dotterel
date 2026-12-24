@@ -1,5 +1,13 @@
 [
-    (id: Ration, name: "ration", weight: 0.5, food: 350.0, drink: 0.0),
-    (id: Water, name: "water", weight: 1.0, food: 0.0, drink: 400.0),
-    (id: Firewood, name: "firewood", weight: 1.0, food: 0.0, drink: 0.0),
+    (id: Ration, name: "ration", weight: 0.5, stack: 5, category: Food, food: 350.0, drink: 0.0, heal: 0.0),
+    (id: Water, name: "water", weight: 1.0, stack: 4, category: Drink, food: 0.0, drink: 400.0, heal: 0.0),
+    (id: Firewood, name: "firewood", weight: 1.0, stack: 8, category: Material, food: 0.0, drink: 0.0, heal: 0.0),
+    (id: Herbs, name: "herbs", weight: 0.1, stack: 10, category: Medicine, food: 0.0, drink: 0.0, heal: 12.0),
+    (id: Berries, name: "berries", weight: 0.2, stack: 10, category: Food, food: 90.0, drink: 40.0, heal: 0.0, keeps_h: 48),
+    (id: Waterskin, name: "water skin", weight: 1.5, stack: 2, category: Drink, food: 0.0, drink: 800.0, heal: 0.0),
+    (id: RawMeat, name: "raw meat", weight: 0.5, stack: 5, category: Food, food: 100.0, drink: 0.0, heal: 0.0, keeps_h: 24),
+    (id: CookedMeat, name: "cooked meat", weight: 0.4, stack: 5, category: Food, food: 350.0, drink: 0.0, heal: 0.0, keeps_h: 72, effect: Some((Warmed, 1))),
+    (id: Bread, name: "bread", weight: 0.3, stack: 5, category: Food, food: 200.0, drink: 0.0, heal: 0.0, keeps_h: 96, effect: Some((Invigorated, 1))),
+    (id: Stew, name: "stew", weight: 1.2, stack: 3, category: Food, food: 500.0, drink: 250.0, heal: 0.0, keeps_h: 60, effect: Some((Warmed, 3))),
+    (id: Bedroll, name: "bedroll", weight: 2.0, stack: 1, category: Gear, food: 0.0, drink: 0.0, heal: 0.0),
 ]

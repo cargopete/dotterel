@@ -13,7 +13,7 @@ The parked Godot + gdext prototype: the Rust sim ticks inside Godot, a heightfie
 matching collider, a third-person controller with walk, sprint, dodge and a swing with a hit
 window, the stability ladder, packs, fires, rest, a bandit, save/load, and a headless smoke test.
 
-## Stage 1: first village, movement and one fight
+## Stage 1: first village, movement and one fight (done)
 
 Scope, kept small on purpose:
 
@@ -37,6 +37,28 @@ beyond what the prototype already has.
 - **Debug on the mannequin first:** when movement, camera or melee looks off, isolate the cause on the gray-box or mannequin before touching art or regenerating meshes.
 - **Same-camera A/B with rollback:** keep the last playable version intact, compare visual or feel changes from the exact same camera and scripted inputs, and revert if the new take is worse.
 
+## Stage 2: Outward survival loop (done)
+
+- Day, night, warmth and campfire heat (#18)
+- Inventory, backpack and looting (#19)
+- Cooking and spoilage (#20)
+- Rest, sleep and the survival playthrough gate (#21)
+
+Sleep is better by a fire and worse in the cold; a bedroll keeps some of the cold out, and the inn
+bed in Hollin Bridge keeps out all of it and is safe from ambush.
+
+## Stage 3: quests and villagers
+
+- A Witcher-style JSON quest engine in `rust/sim`
+- Rigged NPCs with dialogue in Hollin Bridge
+- A quest log and the first quest chain
+
+## Stage 4: combat and exploration
+
+- Equipable gear
+- A second enemy type
+- A nearby ruin or camp
+
 ## Later
 
-Quests and villagers, survival systems, more regions and enemies. Decided after the Stage 1 review.
+More regions and enemies.
