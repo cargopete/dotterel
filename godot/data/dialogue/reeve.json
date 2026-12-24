@@ -1,12 +1,16 @@
 {
+  "_wording": "tally_* text is an UNAPPROVED draft for issue #25; see godot/data/WORDING.md",
   "id": "reeve",
   "name": "The Reeve",
   "entries": [
+    { "when": [{ "quest": "reeves_tally", "stage": "found" }], "node": "tally_found" },
+    { "when": [{ "quest": "cold_hearth", "stage": "road" }], "node": "road" },
+    { "when": [{ "quest": "cold_hearth", "stage": "wood" }], "node": "wood" },
+    { "when": [{ "quest": "reeves_tally", "stage": "returned" }], "node": "tally_returned" },
+    { "when": [{ "quest": "reeves_tally", "stage": "kept" }], "node": "tally_kept" },
     { "when": [{ "quest": "cold_hearth", "stage": "cleared" }], "node": "cleared" },
     { "when": [{ "quest": "cold_hearth", "stage": "slipped" }], "node": "slipped" },
     { "when": [{ "quest": "cold_hearth", "state": "failed" }], "node": "failed" },
-    { "when": [{ "quest": "cold_hearth", "stage": "road" }], "node": "road" },
-    { "when": [{ "quest": "cold_hearth", "stage": "wood" }], "node": "wood" },
     { "when": [{ "flag": "refused_reeve" }], "node": "again" },
     { "node": "greet" }
   ],
@@ -67,6 +71,34 @@
     "failed": {
       "line": "The stove went out. Mass was very short.",
       "choices": [{ "text": "Sorry." }]
+    },
+    "tally_found": {
+      "line": "Word is my tally book has turned up. Put it on the table, or tell me why not.",
+      "choices": [
+        { "text": "Here's your book.", "when": [{ "item": "tally book" }], "do": [{ "set_flag": "tally_give_reeve" }], "to": "tally_given" },
+        { "text": "About that stove.", "when": [{ "quest": "cold_hearth", "state": "" }], "to": "greet" },
+        { "text": "Not yet." }
+      ]
+    },
+    "tally_given": {
+      "line": "Every page present. Fifteen coin, and I'll pretend you didn't read it.",
+      "choices": [
+        { "text": "Read what?" }
+      ]
+    },
+    "tally_returned": {
+      "line": "The book balances again. Half the village isn't speaking to you, which I call a good sign.",
+      "choices": [
+        { "text": "About that stove.", "when": [{ "quest": "cold_hearth", "state": "" }], "to": "greet" },
+        { "text": "Only half?" }
+      ]
+    },
+    "tally_kept": {
+      "line": "No book, no debts, no proof. I have a very good memory and a very bad feeling about you.",
+      "choices": [
+        { "text": "About that stove.", "when": [{ "quest": "cold_hearth", "state": "" }], "to": "greet" },
+        { "text": "My conscience is clear." }
+      ]
     }
   }
 }

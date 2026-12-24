@@ -76,7 +76,20 @@ survival() {
     return "$status"
 }
 
+# The first quest, both ways, with a defeat and a fresh game loaded at every stage.
+quest() {
+    local log status=0
+    log=$(mktemp) || return 1
+    timeout -k 10s 300s godot --headless --audio-driver Dummy --path godot --fixed-fps 60 \
+        -s res://tests/quest_playthrough.gd >"$log" 2>&1 || status=$?
+    grep -E '^(ok|FAIL|SCRIPT ERROR)|failure' "$log"
+    if grep -q '^SCRIPT ERROR' "$log"; then status=1; fi
+    rm -f "$log"
+    return "$status"
+}
+
 check survival survival
+check quest quest
 check vista vista
 check playthrough tools/playthrough.sh artifacts/vistas
 check stills stills

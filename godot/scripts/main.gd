@@ -6,7 +6,9 @@ const PICKUP_COUNT := 14
 const INTERACT_RANGE := 2.0
 const ROAMER_HOME := Vector3(20, 0, -25)
 const TALK_RANGE := 2.2
-const QUESTS := ["res://data/quests/cold_hearth.json"]
+const QUESTS := ["res://data/quests/cold_hearth.json", "res://data/quests/reeves_tally.json"]
+const TALLY := "reeves_tally"
+const CAMP_TEXT := "res://data/camp.json"
 ## South of the river by this much counts as having reached the far bank.
 const FAR_BANK_MARGIN := 8.0
 ## [dialogue file, model, meshes to hide, day spot, evening spot]; a spot is (x, z, yaw in degrees)
@@ -14,7 +16,7 @@ const FAR_BANK_MARGIN := 8.0
 const VILLAGERS := [
 	["reeve", "Mage", ["Mage_Hat"], Vector3(3.2, -7.0, -65.0), Vector3(6.5, -7.4, 0.0)],
 	["innkeeper", "Barbarian", ["Barbarian_Hat"], Vector3(10.2, 1.2, -90.0), Vector3(8.0, 2.6, -90.0)],
-	["wenna", "Rogue", [], Vector3(-2.4, 11.0, 150.0), Vector3(-6.5, 9.8, 90.0)],
+	["wenna", "Rogue", [], Vector3(-3.6, 10.8, 150.0), Vector3(-6.5, 9.8, 90.0)],
 ]
 ## What lies about near Hollin Bridge, as [item, x, z]. Their pickup ids follow the firewood's, so
 ## only ever append.
@@ -43,6 +45,8 @@ var cook_menu: CookMenu
 var dialogue_panel: DialoguePanel
 var journal_panel: JournalPanel
 var villagers: Array[Villager] = []
+var camp: BanditCamp
+var _camp_text: Dictionary
 var sound: Soundscape
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
@@ -59,6 +63,8 @@ var day_night: DayNight
 
 ## Set to an hour (0-24) to light the world for that time instead of the sim clock, for vistas.
 var lighting_hour_override := -1.0
+## Tests point this elsewhere, so they never write over the player's own save.
+var save_path := SAVE_PATH
 
 
 func _ready() -> void:
@@ -100,6 +106,9 @@ func _ready() -> void:
 	for quest: String in QUESTS:
 		sim.load_quests(FileAccess.get_file_as_string(quest))
 	_place_villagers()
+	camp = BanditCamp.make(terrain, ROAMER_HOME)
+	add_child(camp)
+	_camp_text = JSON.parse_string(FileAccess.get_file_as_string(CAMP_TEXT))
 	spawn_bandit(_on_ground(ROAMER_HOME), false)
 
 	hud = Hud.new()
@@ -153,6 +162,7 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	day_night.show_hour(sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override)
+	camp.set_opened(sim.quest_stage(TALLY) in ["found", "returned", "kept"])
 	for v in villagers:
 		v.keep_hours(_evening())
 
@@ -164,6 +174,8 @@ func _physics_process(_delta: float) -> void:
 		sim.set_position(b.actor_id, b.global_position)
 	_sync_world()
 	_report_far_bank()
+	_report_camp()
+	_report_empty_road()
 	if sim.is_alive(player.actor_id):
 		_defeat_handled = false
 	elif not _defeat_handled:
@@ -284,6 +296,9 @@ func interact() -> void:
 		else:
 			hud.flash("No room for it.")
 		return
+	if sim.quest_stage(TALLY) == "camp" and _flat_distance(camp.chest.global_position) <= INTERACT_RANGE:
+		search_chest()
+		return
 	var bed := _bed_distance()
 	var fire := _fire_distance() if sim.near_fire() else INF
 	var villager := _villager_in_reach()
@@ -345,6 +360,29 @@ func _report_far_bank() -> void:
 	if there and not _on_far_bank:
 		sim.report_event("reach", "far_bank", 1)
 	_on_far_bank = there
+
+
+## Reported for as long as the quest asks, so being there already counts.
+func _report_camp() -> void:
+	if sim.quest_stage(TALLY) == "search" and sim.is_alive(player.actor_id) \
+			and _flat_distance(camp.global_position) <= BanditCamp.RADIUS:
+		sim.report_event("reach", "bandit_camp", 1)
+
+
+## The other way to the book, for someone who would rather not fight, or has already.
+func search_chest() -> void:
+	sound.cue("pickup", camp.chest.global_position)
+	hud.flash(_camp_text["chest_searched"])
+	sim.report_event("reach", "bandit_chest", 1)
+
+
+## A bandit killed before the quest asked for it still leaves the road open. Looks at the bandits
+## in the scene, as ambushers removed by a defeat stay alive in the sim.
+func _report_empty_road() -> void:
+	if sim.quest_stage("cold_hearth") != "road":
+		return
+	if not bandits.any(func(b): return sim.is_alive(b.actor_id)):
+		sim.report_event("kill", "bandit", 1)
 
 
 func _place_villagers() -> void:
@@ -465,14 +503,18 @@ func _on_defeated() -> void:
 	hud.flash("You come to six hours later. Your pouch is empty and your pack lies where you fell.")
 
 
-func save_game(path: String = SAVE_PATH) -> bool:
+func save_game(path: String = "") -> bool:
+	if path.is_empty():
+		path = save_path
 	sim.set_position(player.actor_id, player.global_position)
 	for b in bandits:
 		sim.set_position(b.actor_id, b.global_position)
 	return sim.save_to(ProjectSettings.globalize_path(path))
 
 
-func load_game(path: String = SAVE_PATH) -> bool:
+func load_game(path: String = "") -> bool:
+	if path.is_empty():
+		path = save_path
 	if not sim.load_from(ProjectSettings.globalize_path(path)):
 		return false
 	player.recover()

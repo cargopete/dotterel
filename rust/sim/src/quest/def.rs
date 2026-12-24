@@ -157,6 +157,9 @@ pub struct Transition {
     pub to: String,
     #[serde(default)]
     pub when: Vec<Condition>,
+    /// Handed over on taking this transition, which waits until all of it is within reach.
+    #[serde(default)]
+    pub takes: BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

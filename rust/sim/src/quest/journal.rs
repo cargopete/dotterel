@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::def::{Condition, Mode, Objective, ObjectiveKind, Outcome, Quest, Stage};
+use super::def::{Condition, Mode, Objective, ObjectiveKind, Outcome, Quest, Stage, Transition};
 use crate::Sim;
 use crate::inventory::{Inventory, ItemId};
 
@@ -173,6 +173,8 @@ impl Sim {
             return Err(StartError::Unavailable(id.into()));
         }
         let start = quest.start.clone();
+        // Keep following what was followed: a quest with an earlier id must not take over.
+        self.journal.tracked = self.tracked_quest();
         self.enter_stage(id, &start);
         self.update_quests();
         Ok(())
@@ -189,7 +191,9 @@ impl Sim {
                 self.journal.flags.remove(flag)
             };
         }
-        for (id, p) in &mut self.journal.quests {
+        // Decided for every objective before any of them moves.
+        let mut moved = Vec::new();
+        for (id, p) in &self.journal.quests {
             if p.status != QuestStatus::Active {
                 continue;
             }
@@ -200,18 +204,69 @@ impl Sim {
                 let n = event.counts_for(&o.kind);
                 let old = p.counts.get(&o.id).copied().unwrap_or(0);
                 let new = old.saturating_add(n).min(o.kind.needed());
-                if new > old {
-                    p.counts.insert(o.id.clone(), new);
-                    changed = true;
+                let talk = matches!(o.kind, ObjectiveKind::Talk { .. });
+                if new > old && (!talk || self.goods_in_hand(stage, p, o)) {
+                    moved.push((id.clone(), o.id.clone(), new));
                 }
+            }
+        }
+        for (quest, objective, new) in moved {
+            if let Some(p) = self.journal.quests.get_mut(&quest) {
+                p.counts.insert(objective, new);
+                changed = true;
             }
         }
         self.update_quests();
         changed
     }
 
-    /// The stage an active quest moves to now, if any.
-    fn next_stage(&self, id: &str) -> Option<String> {
+    /// Whether everything a transition takes is within reach.
+    fn can_pay(&self, t: &Transition) -> bool {
+        t.takes
+            .iter()
+            .all(|(item, n)| ItemId::parse(item).is_some_and(|i| self.inventory.count(i) >= *n))
+    }
+
+    /// A talk is a hand-in when the stage wants items, so one made without them is not
+    /// remembered. True if the stage's collect objectives are met (all of them must be, unless any
+    /// one objective will do) and a transition this talk can lead to has its items within reach.
+    /// Flags are not checked: dialogue may set them after the talk.
+    fn goods_in_hand(&self, stage: &Stage, p: &Progress, talk: &Objective) -> bool {
+        let collected = stage.mode == Mode::Any
+            || stage
+                .objectives
+                .iter()
+                .filter(|o| matches!(o.kind, ObjectiveKind::Collect { .. }))
+                .all(|o| self.met(o, p));
+        collected
+            && stage.next.iter().any(|t| {
+                let done: Vec<&Objective> = t
+                    .when
+                    .iter()
+                    .filter_map(|c| match c {
+                        Condition::Done { objective } => {
+                            stage.objectives.iter().find(|o| o.id == *objective)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                // In an `any` stage, a transition for other objectives is not this talk's.
+                let ours = stage.mode == Mode::All
+                    || done.is_empty()
+                    || done.iter().any(|o| o.id == talk.id);
+                ours && self.can_pay(t)
+                    && done
+                        .iter()
+                        .all(|o| !matches!(o.kind, ObjectiveKind::Collect { .. }) || self.met(o, p))
+                    && t.when
+                        .iter()
+                        .filter(|c| matches!(c, Condition::Item { .. }))
+                        .all(|c| self.holds(c, None))
+            })
+    }
+
+    /// The transition an active quest takes now, if any.
+    fn next_step(&self, id: &str) -> Option<Transition> {
         let p = self.journal.quests.get(id)?;
         if p.status != QuestStatus::Active {
             return None;
@@ -228,8 +283,8 @@ impl Sim {
         stage
             .next
             .iter()
-            .find(|t| t.when.iter().all(|c| self.holds(c, Some((stage, p)))))
-            .map(|t| t.to.clone())
+            .find(|t| t.when.iter().all(|c| self.holds(c, Some((stage, p)))) && self.can_pay(t))
+            .cloned()
     }
 
     fn enter_stage(&mut self, quest: &str, stage: &str) {
@@ -260,17 +315,68 @@ impl Sim {
         );
     }
 
+    fn warn_quest(&mut self, message: String) {
+        if !self.quest_warnings.contains(&message) {
+            self.quest_warnings.push(message);
+        }
+    }
+
+    /// Fits saved progress to definitions that have changed since. A quest that is gone keeps its
+    /// progress, in case it comes back. One whose stage is gone starts over from the first stage,
+    /// without that stage's rewards. One whose stage is now final ends there.
+    fn reconcile_quests(&mut self) {
+        let active: Vec<String> = self
+            .journal
+            .quests
+            .iter()
+            .filter(|(_, p)| p.status == QuestStatus::Active)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in active {
+            let Some(quest) = self.quest_book.get(&id) else {
+                self.warn_quest(format!("quest '{id}' is not loaded; its progress is kept"));
+                continue;
+            };
+            let Some(p) = self.journal.quests.get_mut(&id) else {
+                continue;
+            };
+            let mut message = None;
+            if quest.stage(&p.stage).is_none() {
+                message = Some(format!(
+                    "quest '{id}': stage '{}' no longer exists; back to stage '{}'",
+                    p.stage, quest.start
+                ));
+                p.stage.clone_from(&quest.start);
+                p.counts.clear();
+            }
+            let ended = quest.stage(&p.stage).is_some_and(|s| s.outcome.is_some());
+            let stage = p.stage.clone();
+            if ended {
+                self.enter_stage(&id, &stage);
+            }
+            if let Some(message) = message {
+                self.warn_quest(message);
+            }
+        }
+    }
+
     /// Advances every quest as far as it will go and hands over owed items. Runs each tick, which
     /// is how inventory changes reach collect objectives. Ends because stages form a DAG.
     pub fn update_quests(&mut self) {
+        self.reconcile_quests();
         loop {
             let step = self
                 .journal
                 .quests
                 .keys()
-                .find_map(|id| Some((id.clone(), self.next_stage(id)?)));
-            let Some((quest, stage)) = step else { break };
-            self.enter_stage(&quest, &stage);
+                .find_map(|id| Some((id.clone(), self.next_step(id)?)));
+            let Some((quest, step)) = step else { break };
+            for (item, n) in &step.takes {
+                if let Some(item) = ItemId::parse(item) {
+                    self.inventory.take(item, *n);
+                }
+            }
+            self.enter_stage(&quest, &step.to);
         }
         // Perishables are dated on handover, not from the start of the world.
         let made = self.clock.seconds;
