@@ -11,6 +11,7 @@ signal pack_drop_requested
 signal bedroll_requested
 
 var sim: SimWorld
+var input := PlayerInput.new()
 ## Returns false while something else has the controls.
 var can_open: Callable
 
@@ -58,10 +59,10 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	# Ahead of the GUI, which would otherwise keep Tab for moving focus.
 	if visible:
-		if event.is_action_pressed("inventory") or event.is_action_pressed("ui_cancel"):
+		if input.event_pressed(event, "inventory") or input.is_cancel(event):
 			get_viewport().set_input_as_handled()
 			close()
-	elif event.is_action_pressed("inventory") and can_open.call():
+	elif input.event_pressed(event, "inventory") and can_open.call():
 		get_viewport().set_input_as_handled()
 		open()
 

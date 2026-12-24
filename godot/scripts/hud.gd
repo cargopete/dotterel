@@ -15,6 +15,7 @@ const EFFECT_COLOURS := {
 
 var sim: SimWorld
 var player: Player
+var router: InputRouter
 ## Returns the live Array[Bandit].
 var bandits: Callable
 
@@ -29,6 +30,7 @@ var _fatigue: Bar
 var _fatigue_label: Label
 var _tracker: Label
 var _help: Label
+var _notice: Label
 var _message: Label
 var _message_t := 0.0
 var _target_box: VBoxContainer
@@ -122,6 +124,12 @@ func _ready() -> void:
 	_help = _make_label(foot, 16)
 	_help.text = HELP
 
+	_notice = _make_label(self, 30)
+	_notice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_notice.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
 	player.hurt.connect(_on_hurt)
 
 
@@ -166,7 +174,7 @@ func _update_tracker() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("toggle_help"):
+	if player.input.event_pressed(event, "toggle_help"):
 		_help.visible = not _help.visible
 
 
@@ -177,7 +185,7 @@ func _on_hurt(result: String) -> void:
 	_pain.color.a = 0.18
 	if player.dodging() and sim.modifiers()[2] < 0.5 and not _told_about_pack:
 		_told_about_pack = true
-		flash("The pack drags at your dodge. G drops it.")
+		flash("The pack drags at your dodge. %s drops it." % Glyphs.label("drop_pack", player.input))
 
 
 ## The nearest bandit who has noticed the player.
@@ -211,6 +219,8 @@ func _update_food() -> void:
 
 
 func _process(delta: float) -> void:
+	_help.text = Glyphs.pad_help() if Glyphs.uses_pad(player.input) else HELP
+	_notice.text = router.notice() if router else ""
 	_update_food()
 	_update_tracker()
 	_message_t -= delta

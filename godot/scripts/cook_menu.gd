@@ -6,6 +6,7 @@ signal cooked(item: String)
 signal closed
 
 var sim: SimWorld
+var input := PlayerInput.new()
 
 var _rows: VBoxContainer
 var _note: Label
@@ -73,6 +74,9 @@ func refresh() -> void:
 		button.focus_mode = Control.FOCUS_NONE
 		button.disabled = not recipe["ready"]
 		button.pressed.connect(_cook.bind(item))
+		# The ready ones sort first, so the pad's Cross cooks the top row.
+		if recipe["ready"] and _rows.get_child_count() == 1 and Glyphs.uses_pad(input):
+			button.text = "%s: Cook" % Glyphs.button(JOY_BUTTON_A)
 		row.add_child(button)
 
 
@@ -85,6 +89,13 @@ func _cook(item: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if visible and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("interact")):
+	if not visible:
+		return
+	if input.is_cancel(event) or input.event_pressed(event, "interact"):
 		get_viewport().set_input_as_handled()
 		close()
+	elif input.accepts(event) and event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
+		get_viewport().set_input_as_handled()
+		var ready: Array = sim.recipes().filter(func(r): return r["ready"])
+		if not ready.is_empty():
+			_cook(ready[0]["name"])

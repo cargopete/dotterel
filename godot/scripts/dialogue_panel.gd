@@ -5,7 +5,11 @@ extends CanvasLayer
 
 signal closed
 
+## The pad's buttons for replies one to four.
+const REPLY_BUTTONS := [JOY_BUTTON_A, JOY_BUTTON_X, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]
+
 var sim: SimWorld
+var input := PlayerInput.new()
 var speaker: Villager
 ## The dialogue node on show.
 var node := ""
@@ -81,7 +85,8 @@ func _say(next: String) -> void:
 	var choices := speaker.dialogue.choices(sim, node)
 	for i in choices.size():
 		var b := Button.new()
-		b.text = "%d. %s" % [i + 1, choices[i]["text"]]
+		var mark := Glyphs.button(REPLY_BUTTONS[i]) if Glyphs.uses_pad(input) and i < REPLY_BUTTONS.size() else str(i + 1)
+		b.text = "%s. %s" % [mark, choices[i]["text"]]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.pressed.connect(_choose.bind(choices[i]))
 		_replies.add_child(b)
@@ -96,14 +101,18 @@ func _choose(choice: Dictionary) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not visible:
+	if not visible or not input.accepts(event):
 		return
-	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("interact"):
+	if input.is_cancel(event) or input.event_pressed(event, "interact"):
 		get_viewport().set_input_as_handled()
 		close()
-	elif event is InputEventKey and event.pressed and not event.echo:
-		var i: int = event.physical_keycode - KEY_1
-		var buttons := replies()
-		if i >= 0 and i < buttons.size():
-			get_viewport().set_input_as_handled()
-			buttons[i].pressed.emit()
+		return
+	var i := -1
+	if event is InputEventKey and event.pressed and not event.echo:
+		i = event.physical_keycode - KEY_1
+	elif event is InputEventJoypadButton and event.pressed:
+		i = REPLY_BUTTONS.find(event.button_index)
+	var buttons := replies()
+	if i >= 0 and i < buttons.size():
+		get_viewport().set_input_as_handled()
+		buttons[i].pressed.emit()
