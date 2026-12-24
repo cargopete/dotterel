@@ -3,7 +3,7 @@ extends CanvasLayer
 
 const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
 LMB, J or F swing   RMB or K guard; raise it when he lights up to parry
-E pick up, loot, cook at a fire   I or Tab inventory   G pack down or up
+E talk, pick up, loot, cook   I or Tab inventory   G pack down or up
 1 eat   2 drink   C fire   R rest   E at a bed or bedroll to sleep
 F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
 const TARGET_RANGE := 16.0
@@ -123,6 +123,11 @@ func _make_label(parent: Node, font_size: int) -> Label:
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
 	parent.add_child(l)
 	return l
+
+
+## Clears the key help out from under a panel, without forgetting whether F1 hid it.
+func hush(on: bool) -> void:
+	_help.modulate.a = 0.0 if on else 1.0
 
 
 func flash(text: String) -> void:

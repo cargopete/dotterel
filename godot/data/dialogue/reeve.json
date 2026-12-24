@@ -1,0 +1,72 @@
+{
+  "id": "reeve",
+  "name": "The Reeve",
+  "entries": [
+    { "when": [{ "quest": "cold_hearth", "stage": "cleared" }], "node": "cleared" },
+    { "when": [{ "quest": "cold_hearth", "stage": "slipped" }], "node": "slipped" },
+    { "when": [{ "quest": "cold_hearth", "state": "failed" }], "node": "failed" },
+    { "when": [{ "quest": "cold_hearth", "stage": "road" }], "node": "road" },
+    { "when": [{ "quest": "cold_hearth", "stage": "wood" }], "node": "wood" },
+    { "when": [{ "flag": "refused_reeve" }], "node": "again" },
+    { "node": "greet" }
+  ],
+  "nodes": {
+    "greet": {
+      "line": "A dotterel. Good: you look tame enough to carry wood, and the chapel stove is nearly out.",
+      "choices": [
+        { "text": "I'll feed your stove.", "do": [{ "start_quest": "cold_hearth" }], "to": "accepted" },
+        { "text": "What's a dotterel?", "to": "dotterel" },
+        { "text": "Find another pair of arms.", "do": [{ "set_flag": "refused_reeve" }], "to": "refused" }
+      ]
+    },
+    "again": {
+      "line": "The stove is colder and you are still here. Changed your mind?",
+      "choices": [
+        { "text": "Fine. I'll fetch the wood.", "do": [{ "start_quest": "cold_hearth" }], "to": "accepted" },
+        { "text": "No." }
+      ]
+    },
+    "dotterel": {
+      "line": "A fell bird. It stands still while you walk up and net it, and we call newcomers after it out of affection, mostly.",
+      "choices": [
+        { "text": "About that stove. I'll do it.", "do": [{ "start_quest": "cold_hearth" }], "to": "accepted" },
+        { "text": "Charming. Goodbye." }
+      ]
+    },
+    "accepted": {
+      "line": "Six bundles before dark. Carry them on you and come back, and don't burn them on the way.",
+      "choices": [{ "text": "Six bundles." }]
+    },
+    "refused": {
+      "line": "Then the chapel sleeps in its coats. I'll remember whose arms were folded.",
+      "choices": [{ "text": "You do that." }]
+    },
+    "wood": {
+      "line": "Six, I said. I can count, which is why they made me reeve.",
+      "choices": [{ "text": "I'm working on it." }]
+    },
+    "road": {
+      "line": "That'll keep the stove. Now there's a man on the road with a blade and no manners: put him down, or take yourself over to the far bank.",
+      "choices": [
+        { "text": "Wenna says the bridge will do for that.", "when": [{ "flag": "knows_far_bank" }], "to": "bridge" },
+        { "text": "I'll see to it." }
+      ]
+    },
+    "bridge": {
+      "line": "Wenna says all sorts. She's right about the bridge, though, so don't tell her.",
+      "choices": [{ "text": "Not a word." }]
+    },
+    "cleared": {
+      "line": "The road's open and nobody has been robbed since breakfast. Twelve coin, and don't look so pleased.",
+      "choices": [{ "text": "Too late." }]
+    },
+    "slipped": {
+      "line": "You got across and he's still there. Half a job, so five coin.",
+      "choices": [{ "text": "I'm still in one piece." }]
+    },
+    "failed": {
+      "line": "The stove went out. Mass was very short.",
+      "choices": [{ "text": "Sorry." }]
+    }
+  }
+}

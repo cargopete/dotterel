@@ -1,0 +1,30 @@
+{
+  "id": "wenna",
+  "name": "Old Wenna",
+  "entries": [
+    { "when": [{ "flag": "knows_far_bank" }], "node": "again" },
+    { "node": "greet" }
+  ],
+  "nodes": {
+    "greet": {
+      "line": "You're watching the water like it owes you money. It doesn't, I've asked.",
+      "choices": [
+        { "text": "How do I get to the far bank?", "do": [{ "set_flag": "knows_far_bank" }], "to": "bank" },
+        { "text": "What's out there?", "to": "haar" },
+        { "text": "Goodbye." }
+      ]
+    },
+    "bank": {
+      "line": "Over the bridge, pet. People pay me for that sort of thing, or they would if I could catch them.",
+      "choices": [{ "text": "Thank you." }]
+    },
+    "haar": {
+      "line": "Fog. Came in forty years ago for a short visit.",
+      "choices": [{ "text": "Some guests." }]
+    },
+    "again": {
+      "line": "Still the bridge. It hasn't moved, I checked this morning.",
+      "choices": [{ "text": "Good to know." }]
+    }
+  }
+}

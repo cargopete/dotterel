@@ -5,6 +5,17 @@ const DANGER := 1.0
 const PICKUP_COUNT := 14
 const INTERACT_RANGE := 2.0
 const ROAMER_HOME := Vector3(20, 0, -25)
+const TALK_RANGE := 2.2
+const QUESTS := ["res://data/quests/cold_hearth.json"]
+## South of the river by this much counts as having reached the far bank.
+const FAR_BANK_MARGIN := 8.0
+## [dialogue file, model, meshes to hide, day spot, evening spot]; a spot is (x, z, yaw in degrees)
+## and yaw 0 faces south (+z). They walk straight between the two, so keep that line clear.
+const VILLAGERS := [
+	["reeve", "Mage", ["Mage_Hat"], Vector3(3.2, -7.0, -65.0), Vector3(6.5, -7.4, 0.0)],
+	["innkeeper", "Barbarian", ["Barbarian_Hat"], Vector3(10.2, 1.2, -90.0), Vector3(8.0, 2.6, -90.0)],
+	["wenna", "Rogue", [], Vector3(-2.4, 11.0, 150.0), Vector3(-6.5, 9.8, 90.0)],
+]
 ## What lies about near Hollin Bridge, as [item, x, z]. Their pickup ids follow the firewood's, so
 ## only ever append.
 const BRIDGE_PICKUPS := [
@@ -29,6 +40,8 @@ var hud: Hud
 var rest_menu: RestMenu
 var inventory_panel: InventoryPanel
 var cook_menu: CookMenu
+var dialogue_panel: DialoguePanel
+var villagers: Array[Villager] = []
 var sound: Soundscape
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
@@ -40,6 +53,7 @@ var _bedroll_node: Node3D
 var _bag_nodes := {}
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
+var _on_far_bank := false
 var day_night: DayNight
 
 ## Set to an hour (0-24) to light the world for that time instead of the sim clock, for vistas.
@@ -82,6 +96,9 @@ func _ready() -> void:
 	_bedroll_node.hide()
 	add_child(_bedroll_node)
 	_place_inn_bed()
+	for quest: String in QUESTS:
+		sim.load_quests(FileAccess.get_file_as_string(quest))
+	_place_villagers()
 	spawn_bandit(_on_ground(ROAMER_HOME), false)
 
 	hud = Hud.new()
@@ -115,9 +132,18 @@ func _ready() -> void:
 	cook_menu.closed.connect(_on_menu_closed)
 	add_child(cook_menu)
 
+	dialogue_panel = DialoguePanel.new()
+	dialogue_panel.sim = sim
+	dialogue_panel.closed.connect(_on_menu_closed)
+	dialogue_panel.closed.connect(func(): hud.hush(false))
+	add_child(dialogue_panel)
+	player.hurt.connect(func(_result): dialogue_panel.close())
+
 
 func _process(_delta: float) -> void:
 	day_night.show_hour(sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override)
+	for v in villagers:
+		v.keep_hours(_evening())
 
 
 func _physics_process(_delta: float) -> void:
@@ -126,6 +152,7 @@ func _physics_process(_delta: float) -> void:
 	for b in bandits:
 		sim.set_position(b.actor_id, b.global_position)
 	_sync_world()
+	_report_far_bank()
 	if sim.is_alive(player.actor_id):
 		_defeat_handled = false
 	elif not _defeat_handled:
@@ -219,8 +246,8 @@ func _on_panel_pack_drop() -> void:
 	inventory_panel.refresh()
 
 
-## The pack first, then a bag, then whatever else lies within reach, then the bed or the fire,
-## whichever is closer.
+## The pack first, then a bag, then whatever else lies within reach, then a villager, the bed or
+## the fire, whichever is closest.
 func interact() -> void:
 	if take_pack():
 		return
@@ -247,7 +274,11 @@ func interact() -> void:
 			hud.flash("No room for it.")
 		return
 	var bed := _bed_distance()
-	if sim.near_fire() and _fire_distance() < bed:
+	var fire := _fire_distance() if sim.near_fire() else INF
+	var villager := _villager_in_reach()
+	if villager and _flat_distance(villager.global_position) < minf(bed, fire):
+		talk_to(villager)
+	elif fire < bed:
 		open_cooking()
 	elif bed < INF:
 		open_rest()
@@ -272,6 +303,57 @@ func _fire_distance() -> float:
 
 func _flat_distance(at: Vector3) -> float:
 	return Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length()
+
+
+## The nearest villager close enough to speak to, or null.
+func _villager_in_reach() -> Villager:
+	var best: Villager = null
+	for v in villagers:
+		if _flat_distance(v.global_position) > TALK_RANGE:
+			continue
+		if not best or _flat_distance(v.global_position) < _flat_distance(best.global_position):
+			best = v
+	return best
+
+
+func talk_to(villager: Villager) -> void:
+	if sim.enemy_near():
+		hud.flash("Not with enemies about.")
+		return
+	_take_controls()
+	hud.hush(true)
+	sim.report_event("talk", villager.dialogue.id, 1)
+	villager.start_talking(player.global_position)
+	dialogue_panel.open(villager)
+
+
+## Reported on crossing over, so already being there when a quest asks for it does not count.
+func _report_far_bank() -> void:
+	var at := player.global_position
+	var there := at.z > Terrain.river_z(at.x) + FAR_BANK_MARGIN
+	if there and not _on_far_bank:
+		sim.report_event("reach", "far_bank", 1)
+	_on_far_bank = there
+
+
+func _place_villagers() -> void:
+	for entry: Array in VILLAGERS:
+		var talk := Dialogue.load_file("res://data/dialogue/%s.json" % entry[0])
+		if not talk:
+			continue
+		var v := Villager.make(talk, "res://assets/characters/%s.glb" % entry[1], entry[2])
+		v.terrain = terrain
+		v.passer = player
+		for spot: Vector3 in [entry[3], entry[4]]:
+			v.spots.append(Vector3(spot.x, spot.y, deg_to_rad(spot.z)))
+		v.keep_hours(_evening(), true)
+		add_child(v)
+		villagers.append(v)
+
+
+## Villagers go to their evening spots while the lamps burn.
+func _evening() -> bool:
+	return DayNight.lamps_lit(sim.hour_of_day())
 
 
 func open_rest() -> void:
@@ -352,6 +434,7 @@ func _on_defeated() -> void:
 		return
 	_defeat_handled = true
 	inventory_panel.close()
+	dialogue_panel.close()
 	cook_menu.close()
 	rest_menu.close()
 	sim.defeat()
@@ -382,6 +465,8 @@ func load_game(path: String = SAVE_PATH) -> bool:
 		return false
 	player.recover()
 	player.global_position = sim.position(player.actor_id)
+	# A save made across the river has already had its crossing.
+	_on_far_bank = player.global_position.z > Terrain.river_z(player.global_position.x) + FAR_BANK_MARGIN
 	for b in bandits:
 		b.queue_free()
 	bandits.clear()
@@ -395,6 +480,8 @@ func load_game(path: String = SAVE_PATH) -> bool:
 		node.queue_free()
 	_bag_nodes.clear()
 	_sync_world()
+	for v in villagers:
+		v.keep_hours(_evening(), true)
 	return true
 
 
