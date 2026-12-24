@@ -134,8 +134,46 @@ func _run() -> void:
 	await _frames(3)
 	_check(_split.visible, "and gives it back")
 
+	await _real_second_player(first)
+
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
+
+
+## A second player who stays in the world, before joining and after leaving. Godot hands the root
+## viewport to any camera in it when it has no other, which must never be a player's.
+func _real_second_player(first: Player) -> void:
+	var second := Player.new()
+	second.sim = _main.sim
+	second.actor_id = _main.sim.spawn("player")
+	second.controls_enabled = false
+	second.position = first.global_position + Vector3(2.0, 0.5, 0.0)
+	_main.add_child(second)
+	await _frames(3)
+	_check(root.get_camera_3d() == null and _split.visible, "a player yet to join does not take the screen")
+
+	_split.split(second)
+	await _frames(45)
+	_split.unsplit()
+	await _frames(45)
+	_check(root.get_camera_3d() == null and _split.visible, "nor does one who has left")
+	await _one_view(first, "after a second player leaves")
+
+	var other := Camera3D.new()
+	root.add_child(other)
+	other.make_current()
+	await _frames(3)
+	other.free()
+	await _frames(3)
+	_check(root.get_camera_3d() == null and _split.visible, "nor when another root camera goes")
+
+	_split.split(second)
+	await _frames(45)
+	_check(_split.visible and _view_camera(1) == second.camera() and second.camera().current, "and can join again")
+	_split.unsplit()
+	await _frames(45)
+	second.queue_free()
+	await _frames(3)
 
 
 func _one_view(player: Player, when: String) -> void:

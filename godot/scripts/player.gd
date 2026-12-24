@@ -35,6 +35,8 @@ const BLOCKED_STUN := 0.55
 const FLINCH_STUN := 0.3
 const GRAVITY := 20.0
 const MOUSE_SENSITIVITY := 0.003
+## Marks a player's camera, which belongs in a split-screen view and never in the root viewport.
+const CAMERA_MARK := &"player_camera"
 
 var sim: SimWorld
 var actor_id := 0
@@ -120,6 +122,7 @@ func _ready() -> void:
 	arm.add_excluded_object(get_rid())
 	_pitch.add_child(arm)
 	_camera = Camera3D.new()
+	_camera.set_meta(CAMERA_MARK, true)
 	arm.add_child(_camera)
 	_arm = arm
 

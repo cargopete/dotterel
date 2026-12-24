@@ -96,7 +96,13 @@ func toggle_debug() -> void:
 
 
 func _process(delta: float) -> void:
-	var taken := get_viewport().get_camera_3d() != null
+	var rooted := get_viewport().get_camera_3d()
+	# Godot makes any camera current in a viewport that has none: a player's who has yet to join
+	# or has left, or one picked when another camera there goes. None of those takes the screen.
+	if rooted and rooted.has_meta(Player.CAMERA_MARK):
+		rooted.clear_current(false)
+		rooted = null
+	var taken := rooted != null
 	if visible == taken:
 		visible = not taken
 		_viewport(0).audio_listener_enable_3d = not taken
