@@ -175,6 +175,7 @@ func _physics_process(_delta: float) -> void:
 	_sync_world()
 	_report_far_bank()
 	_report_camp()
+	_report_empty_road()
 	if sim.is_alive(player.actor_id):
 		_defeat_handled = false
 	elif not _defeat_handled:
@@ -373,6 +374,15 @@ func search_chest() -> void:
 	sound.cue("pickup", camp.chest.global_position)
 	hud.flash(_camp_text["chest_searched"])
 	sim.report_event("reach", "bandit_chest", 1)
+
+
+## A bandit killed before the quest asked for it still leaves the road open. Looks at the bandits
+## in the scene, as ambushers removed by a defeat stay alive in the sim.
+func _report_empty_road() -> void:
+	if sim.quest_stage("cold_hearth") != "road":
+		return
+	if not bandits.any(func(b): return sim.is_alive(b.actor_id)):
+		sim.report_event("kill", "bandit", 1)
 
 
 func _place_villagers() -> void:

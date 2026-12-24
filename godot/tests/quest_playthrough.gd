@@ -8,7 +8,7 @@ extends SceneTree
 const TALLY := "reeves_tally"
 const SAVE := "user://quest_playthrough.ron"
 ## A script error ends only its coroutine, so count the branches that got to the end.
-const BRANCHES := 2
+const BRANCHES := 3
 
 var _failures := 0
 var _finished := 0
@@ -101,7 +101,7 @@ func _through_a_save(label: String) -> void:
 	var coin := _sim.coin()
 	var flags := _sim.flags()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
-	await _key(KEY_P)
+	await _key(KEY_F5)
 	_check(FileAccess.file_exists(SAVE), "%s: saved" % label)
 	await _start()
 	_check(_stage() == "", "%s: a new game has no quest yet" % label)
@@ -199,13 +199,14 @@ func _lose_a_fight(label: String) -> void:
 	var b: Bandit = _main.bandits[0]
 	await _stand_at(b.global_position.x - 1.5, b.global_position.z)
 	b.process_mode = Node.PROCESS_MODE_INHERIT
-	var fallen := false
+	# The wake-up can follow the blow within one frame, so listen for the fall itself.
+	var fallen := [false]
+	_player.defeated.connect(func(): fallen[0] = true, CONNECT_ONE_SHOT)
 	for i in 3600:
-		if not _sim.is_alive(_player.actor_id):
-			fallen = true
+		if fallen[0]:
 			break
 		await physics_frame
-	_check(fallen, "%s: the bandit wins" % label)
+	_check(fallen[0], "%s: the bandit wins" % label)
 	for i in 600:
 		if _sim.is_alive(_player.actor_id):
 			break
@@ -304,13 +305,35 @@ func _keep_branch() -> void:
 	_finished += 1
 
 
+## He is dead before anyone asks for the book, so the chest is the only way left to it.
+func _early_kill_branch() -> void:
+	print("--- the bandit dies before the quest asks")
+	await _start()
+	var b: Bandit = _main.bandits[0]
+	b.on_struck(_sim.apply_hit(b.actor_id, 999.0, 0.0))
+	await _frames(10)
+	_check(not _sim.is_alive(b.actor_id) and _stage() == "", "he is down with no quest yet")
+	await _through_a_save("dead before the quest")
+	_check(_main.bandits.is_empty(), "and stays down after a load")
+	await _take_the_quest()
+	await _reach_the_camp()
+	await _search_the_chest()
+	_check(_stage() == "found" and _count("tally book") == 1, "the chest still gives up the book")
+	await _talk("reeve")
+	await _reply("tally_given")
+	_check(_stage() == "returned" and _sim.coin() == 15, "and the quest can be finished")
+	await _reply("")
+	_finished += 1
+
+
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		_stills = args[0]
 	await _return_branch()
 	await _keep_branch()
+	await _early_kill_branch()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
-	_check(_finished == BRANCHES, "both branches ran to the end (%d of %d)" % [_finished, BRANCHES])
+	_check(_finished == BRANCHES, "every branch ran to the end (%d of %d)" % [_finished, BRANCHES])
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
