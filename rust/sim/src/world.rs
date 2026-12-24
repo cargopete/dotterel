@@ -10,15 +10,20 @@ use crate::inventory::{Container, Inventory, ItemId, LootBag, PICKUP_RANGE, dist
 use crate::modifiers::{self, Modifiers};
 use crate::needs::Needs;
 use crate::rng::Rng;
-use crate::temperature::{self, Thermal};
+use crate::temperature::{self, Thermal, WARMTH_MAX};
 use crate::vitals::Vitals;
 
 pub type ActorId = u32;
 
-pub const FIRE_RANGE: f32 = 4.0;
 const FIRE_HOURS: u64 = 8;
 const FIRE_WOOD: u32 = 2;
 pub const WEAPON_MAX: f32 = 100.0;
+/// With no warmth left, the cold burns this much stamina cap per game hour, up to the limit.
+const CHILL_BURN_PER_HOUR: f32 = 10.0;
+const CHILL_BURN_LIMIT: f32 = 0.5;
+/// Someone always comes to after a defeat at least this warm.
+const DEFEAT_WARMTH: f32 = 50.0;
+const WAIT_STEP_S: u64 = 60;
 const DEFEAT_BURNS_HEALTH: f32 = 0.25;
 /// However often you lose without sleeping, this much of your health stays usable.
 const DEFEAT_BURN_LIMIT: f32 = 0.75;
@@ -95,6 +100,8 @@ pub struct Sim {
     /// Food buffs and sickness, each until a clock second.
     pub effects: BTreeMap<Effect, u64>,
     pub weapon_durability: f32,
+    /// The player's body warmth, 0 to `WARMTH_MAX`.
+    pub warmth: f32,
     pub(crate) rng: Rng,
     pub(crate) next_id: ActorId,
     pub(crate) combat_time: f64,
@@ -113,6 +120,7 @@ impl Default for Sim {
             loot: BTreeMap::new(),
             effects: BTreeMap::new(),
             weapon_durability: WEAPON_MAX,
+            warmth: WARMTH_MAX,
             rng: Rng::default(),
             next_id: 1,
             combat_time: 0.0,
@@ -150,11 +158,18 @@ impl Sim {
             .map_or([0.0; 3], |a| a.position)
     }
 
-    pub fn near_fire(&self) -> bool {
+    /// Degrees the warmest lit fire adds where the player stands. Fires do not stack.
+    pub fn fire_heat(&self) -> f32 {
         let p = self.player_position();
         self.fires
             .iter()
-            .any(|f| f.out_at > self.clock.seconds && distance(f.position, p) <= FIRE_RANGE)
+            .filter(|f| f.out_at > self.clock.seconds)
+            .map(|f| temperature::fire_heat(distance(f.position, p)))
+            .fold(0.0, f32::max)
+    }
+
+    pub fn near_fire(&self) -> bool {
+        self.fire_heat() > 0.0
     }
 
     pub fn ambient_c(&self) -> f32 {
@@ -162,7 +177,7 @@ impl Sim {
     }
 
     pub fn felt_c(&self) -> f32 {
-        let felt = temperature::felt(self.ambient_c(), self.near_fire());
+        let felt = temperature::felt(self.ambient_c(), self.fire_heat());
         if self.effects.contains_key(&Effect::Warmed) {
             // A warm meal takes the chill off; it never makes anyone too hot.
             (felt + WARMED_C).min(felt.max(temperature::HOT_C))
@@ -379,10 +394,25 @@ impl Sim {
             p.stability = Stability::default();
             p.guard = Guard::default();
         }
+        self.warmth = self.warmth.max(DEFEAT_WARMTH);
+    }
+
+    /// Lets the world run on with the player standing still, in steps short enough that the
+    /// temperature follows the clock.
+    pub fn wait(&mut self, game_seconds: u64) {
+        let mut left = game_seconds;
+        while left > 0 {
+            let step = left.min(WAIT_STEP_S);
+            self.pass_time(step);
+            left -= step;
+        }
     }
 
     pub(crate) fn pass_time(&mut self, game_seconds: u64) {
         let m = self.modifiers();
+        let (thermal, heat) = (self.thermal(), self.fire_heat());
+        self.warmth = temperature::warm(self.warmth, thermal, heat, game_seconds as f32);
+        let chilled = self.warmth <= 0.0 && matches!(thermal, Thermal::Cold | Thermal::Freezing);
         self.clock.advance(game_seconds);
         self.needs
             .tick(game_seconds as f32, m.food_drain, m.drink_drain);
@@ -391,6 +421,12 @@ impl Sim {
             && let Some(p) = self.player_mut()
         {
             p.vitals.take_damage(drain);
+        }
+        if chilled && let Some(p) = self.player_mut() {
+            let s = &mut p.vitals.stamina;
+            let room = s.max * CHILL_BURN_LIMIT - s.burnt;
+            let burn = CHILL_BURN_PER_HOUR * game_seconds as f32 / HOUR as f32;
+            s.burn(burn.min(room.max(0.0)));
         }
         let now = self.clock.seconds;
         self.fires.retain(|f| f.out_at > now);
@@ -421,6 +457,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temperature::FIRE_RANGE;
 
     #[test]
     fn clock_keeps_fractional_seconds() {
@@ -552,6 +589,55 @@ mod tests {
         assert!(sim.fires.is_empty());
         assert!(sim.build_fire());
         assert!(!sim.build_fire(), "four firewood make two fires");
+    }
+
+    #[test]
+    fn a_fire_warms_by_distance() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        let cold = sim.felt_c();
+        assert!(sim.build_fire());
+        sim.actor_mut(p).unwrap().position[0] = 3.0;
+        assert_eq!(sim.felt_c(), cold + temperature::FIRE_WARMTH_C * 0.5);
+        sim.actor_mut(p).unwrap().position[0] = FIRE_RANGE + 0.1;
+        assert_eq!(sim.felt_c(), cold);
+    }
+
+    #[test]
+    fn a_night_in_the_open_chills_and_a_fire_restores() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        sim.actor_mut(p).unwrap().position[1] = 1.0;
+        sim.wait(3 * HOUR);
+        assert_eq!((sim.clock.hour(), sim.warmth), (12, WARMTH_MAX));
+        sim.wait(15 * HOUR);
+        assert_eq!((sim.clock.hour(), sim.thermal()), (3, Thermal::Cold));
+        let night = sim.warmth;
+        assert!(night < 40.0, "{night}");
+        assert!(sim.build_fire());
+        assert_eq!(sim.thermal(), Thermal::Comfortable);
+        sim.wait(HOUR);
+        assert_eq!(sim.warmth, WARMTH_MAX);
+    }
+
+    #[test]
+    fn spent_warmth_burns_stamina_but_only_so_far() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        sim.clock = WorldClock { seconds: 27 * HOUR };
+        sim.actor_mut(p).unwrap().position[1] = 1.0;
+        assert_eq!(sim.thermal(), Thermal::Cold);
+        let burnt = |sim: &Sim| sim.actor(p).unwrap().vitals.stamina.burnt;
+        sim.pass_time(60);
+        assert_eq!(burnt(&sim), 0.0, "warmth is a buffer");
+        sim.warmth = 0.0;
+        sim.pass_time(HOUR / 2);
+        assert_eq!(burnt(&sim), 5.0);
+        for _ in 0..20 {
+            sim.clock = WorldClock { seconds: 27 * HOUR };
+            sim.pass_time(HOUR);
+        }
+        assert_eq!(burnt(&sim), 50.0);
     }
 
     #[test]

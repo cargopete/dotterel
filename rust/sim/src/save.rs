@@ -8,6 +8,7 @@ use crate::food::Effect;
 use crate::inventory::{Inventory, LootBag};
 use crate::needs::Needs;
 use crate::rng::Rng;
+use crate::temperature::WARMTH_MAX;
 use crate::world::{Actor, ActorId, Fire, WEAPON_MAX};
 
 #[derive(Debug, thiserror::Error)]
@@ -44,12 +45,19 @@ struct SaveV2 {
     taken: BTreeSet<u32>,
     weapon_durability: f32,
     rng: Rng,
+    /// Added after V2 shipped, so older V2 saves load warm.
+    #[serde(default = "full_warmth")]
+    warmth: f32,
     /// Absent from saves made before looting.
     #[serde(default)]
     loot: BTreeMap<u32, LootBag>,
     /// Absent while there is no buff or sickness, and from older saves.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     effects: BTreeMap<Effect, u64>,
+}
+
+fn full_warmth() -> f32 {
+    WARMTH_MAX
 }
 
 impl From<SaveV1> for SaveV2 {
@@ -64,6 +72,7 @@ impl From<SaveV1> for SaveV2 {
             taken: BTreeSet::new(),
             weapon_durability: WEAPON_MAX,
             rng: Rng::default(),
+            warmth: WARMTH_MAX,
             loot: BTreeMap::new(),
             effects: BTreeMap::new(),
         }
@@ -81,6 +90,7 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
         taken: sim.taken.clone(),
         weapon_durability: sim.weapon_durability,
         rng: sim.rng,
+        warmth: sim.warmth,
         loot: sim.loot.clone(),
         effects: sim.effects.clone(),
     }));
@@ -105,6 +115,7 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
         taken: v.taken,
         weapon_durability: v.weapon_durability,
         rng: v.rng,
+        warmth: v.warmth,
         loot: v.loot,
         effects: v.effects,
         ..Sim::default()
@@ -157,6 +168,24 @@ mod tests {
         assert_eq!(sim.player_position(), [4.0, 0.0, 4.0]);
         assert_eq!(sim.inventory, Inventory::starting());
         assert!(to_string(&sim).unwrap().starts_with("V2("));
+    }
+
+    #[test]
+    fn warmth_is_saved_and_old_saves_load_warm() {
+        let mut sim = Sim {
+            warmth: 37.5,
+            ..Sim::default()
+        };
+        sim.spawn(ActorKind::Player);
+        let text = to_string(&sim).unwrap();
+        assert_eq!(from_str(&text).unwrap().warmth, 37.5);
+        let old: String = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("warmth:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_ne!(old, text);
+        assert_eq!(from_str(&old).unwrap().warmth, WARMTH_MAX);
     }
 
     #[test]

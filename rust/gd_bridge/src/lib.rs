@@ -4,6 +4,7 @@ use sim::combat::{Defence, GUARD_MAX};
 use sim::food::recipes;
 use sim::inventory::{ItemId, item};
 use sim::rest::RestPlan;
+use sim::temperature::WARMTH_MAX;
 use sim::{ActorId, ActorKind, HitOutcome, Sim};
 
 struct Dotterel;
@@ -440,6 +441,24 @@ impl SimWorld {
     fn needs(&self) -> PackedFloat32Array {
         let n = self.sim.needs;
         [n.food, n.drink, n.rest].into_iter().collect()
+    }
+
+    /// "Freezing", "Cold", "Comfortable" or "Hot".
+    #[func]
+    fn thermal(&self) -> GString {
+        self.sim.thermal().as_str().into()
+    }
+
+    /// Body warmth, 0.0 to 1.0.
+    #[func]
+    fn warmth(&self) -> f32 {
+        self.sim.warmth / WARMTH_MAX
+    }
+
+    /// Runs the world on by this many game seconds with everyone standing still.
+    #[func]
+    fn wait(&mut self, game_seconds: i64) {
+        self.sim.wait(u64::try_from(game_seconds).unwrap_or(0));
     }
 
     /// 0.0 to 24.0.

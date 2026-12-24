@@ -14,4 +14,4 @@ pub mod temperature;
 pub mod vitals;
 mod world;
 
-pub use world::{Actor, ActorId, ActorKind, FIRE_RANGE, Fire, HitOutcome, Sim, WEAPON_MAX};
+pub use world::{Actor, ActorId, ActorKind, Fire, HitOutcome, Sim, WEAPON_MAX};
