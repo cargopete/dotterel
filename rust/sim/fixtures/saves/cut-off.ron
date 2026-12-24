@@ -1,0 +1,20 @@
+V2((
+    clock: (
+        seconds: 32500,
+    ),
+    needs: (
+        food: 999.6155,
+        drink: 999.42017,
+        rest: 999.3042,
+    ),
+    actors: {
+        1: (
+            kind: Player,
+            vitals: (
+                health: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+          

@@ -56,3 +56,9 @@ cargo build -p gd_bridge
 godot --path godot
 godot --path godot -- --split-debug    # split screen with a stand-in second player
 ```
+
+All builds share one save, `user://camp.ron`. Saving keeps the save it replaces as `camp.ron.bak`.
+A save this build cannot read, or would not write back unchanged (usually another build's), is
+kept as `camp.ron.kept-1`, `-2` and so on, and never written over. To go back to one, quit,
+rename `camp.ron` so it is not lost, then copy the one you want to `camp.ron`. A kept save from
+another build loads only in that build.
