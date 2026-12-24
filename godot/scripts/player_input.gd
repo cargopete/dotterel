@@ -96,8 +96,6 @@ func note(event: InputEvent) -> void:
 		if not event.pressed:
 			return
 		last_used = JOYPAD
-		if event.button_index == JOY_BUTTON_LEFT_STICK:
-			_sprint_latched = not _sprint_latched
 	elif event is InputEventJoypadMotion:
 		if absf(event.axis_value) < 0.5:
 			return
@@ -109,6 +107,21 @@ func note(event: InputEvent) -> void:
 	for action: String in BUTTONS.keys() + CHORDS.keys() + AXES.keys():
 		if event_pressed(event, action):
 			_pressed_on[action] = Engine.get_process_frames()
+
+
+## L3 on a tilted stick latches sprint, and again lets go. The player calls this only while its
+## controls are on, so a press in a menu arms nothing.
+func toggle_sprint(event: InputEvent) -> void:
+	if not event is InputEventJoypadButton or event.button_index != JOY_BUTTON_LEFT_STICK:
+		return
+	if event_pressed(event, "sprint") and _stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y) != Vector2.ZERO:
+		_sprint_latched = not _sprint_latched
+
+
+## Called every physics frame: a stick at rest drops the latch, whether or not sprint is asked for.
+func settle() -> void:
+	if _stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y) == Vector2.ZERO:
+		_sprint_latched = false
 
 
 ## Whether `event` is this player pressing `action`.
@@ -140,9 +153,7 @@ func pressed(action: String) -> bool:
 	if device < 0:
 		return false
 	if action == "sprint" and _sprint_latched:
-		if _stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y) != Vector2.ZERO:
-			return true
-		_sprint_latched = false
+		return true
 	return _pad_strength(action) > (TRIGGER_THRESHOLD if AXES.has(action) else 0.0)
 
 

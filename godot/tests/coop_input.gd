@@ -3,7 +3,7 @@ extends SceneTree
 ##   godot --headless --fixed-fps 60 -s res://tests/coop_input.gd
 
 ## A script error ends only its coroutine, so count the sections that got to the end.
-const SECTIONS := 8
+const SECTIONS := 9
 const SAVE := "user://coop_test.ron"
 
 var _failures := 0
@@ -113,6 +113,7 @@ func _run() -> void:
 	_check_bindings()
 	await _check_separation()
 	await _check_actions()
+	await _check_sprint_latch()
 	await _check_camera()
 	await _check_chords()
 	await _check_panels()
@@ -228,12 +229,75 @@ func _check_actions() -> void:
 	var sprint := await _travel()
 	await _axis(0, JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	_check(sprint > walk * 1.4, "holding R2 sprints: %.2f against %.2f m" % [sprint, walk])
+	_finished += 1
+
+
+## How far a plain push of P1's stick gets, from the start point.
+func _push() -> float:
+	_player.global_position = Vector3(0, 0.05, 6)
+	await _axis(0, JOY_AXIS_LEFT_Y, -1.0)
+	await _frames(5)
+	var gone := await _travel()
+	await _axis(0, JOY_AXIS_LEFT_Y, 0.0)
+	await _frames(10)
+	return gone
+
+
+## Each sprint case starts unlatched, so one failure cannot hide the next.
+func _unlatched() -> void:
+	_p1._sprint_latched = false
+	await _reset()
+
+
+## Measured by how fast P1 goes: asking the source about sprint could change the answer.
+func _check_sprint_latch() -> void:
+	await _reset()
+	var walk := await _push()
+
+	await _axis(0, JOY_AXIS_LEFT_Y, -1.0)
 	await _tap(0, JOY_BUTTON_LEFT_STICK)
 	await _frames(5)
-	_check(_p1.pressed("sprint") and not _p2.pressed("sprint"), "L3 latches sprint")
+	var latched := await _travel()
+	_check(latched > walk * 1.4, "L3 on a tilted stick sprints: %.2f against %.2f m" % [latched, walk])
 	await _axis(0, JOY_AXIS_LEFT_Y, 0.0)
+	await _frames(180)
+	var after := await _push()
+	_check(after < walk * 1.2, "after release and 3 s rest a push walks: %.2f m" % after)
+
+	await _unlatched()
+	await _axis(0, JOY_AXIS_LEFT_Y, -1.0)
+	await _tap(0, JOY_BUTTON_LEFT_STICK)
+	await _tap(0, JOY_BUTTON_LEFT_STICK)
 	await _frames(5)
-	_check(not _p1.pressed("sprint"), "until the stick comes to rest")
+	var twice := await _travel()
+	_check(twice < walk * 1.2, "a second L3 lets go of the sprint: %.2f m" % twice)
+	await _axis(0, JOY_AXIS_LEFT_Y, 0.0)
+
+	await _unlatched()
+	await _tap(0, JOY_BUTTON_LEFT_STICK)
+	await _frames(10)
+	after = await _push()
+	_check(after < walk * 1.2, "L3 at rest does not arm sprint: %.2f m" % after)
+
+	await _unlatched()
+	await _tap(0, JOY_BUTTON_TOUCHPAD)
+	_check(_main.inventory_panel.visible, "the inventory is open")
+	await _tap(0, JOY_BUTTON_LEFT_STICK)
+	await _tap(0, JOY_BUTTON_B)
+	await _frames(10)
+	after = await _push()
+	_check(after < walk * 1.2, "L3 in a menu does not arm sprint: %.2f m" % after)
+
+	# The stick held over, so only the menu stands between L3 and the latch.
+	await _unlatched()
+	await _axis(0, JOY_AXIS_LEFT_Y, -1.0)
+	await _tap(0, JOY_BUTTON_TOUCHPAD)
+	await _tap(0, JOY_BUTTON_LEFT_STICK)
+	await _tap(0, JOY_BUTTON_B)
+	await _frames(5)
+	var held := await _travel()
+	_check(held > 1.0 and held < walk * 1.2, "nor with the stick held over: %.2f m" % held)
+	await _axis(0, JOY_AXIS_LEFT_Y, 0.0)
 	_finished += 1
 
 

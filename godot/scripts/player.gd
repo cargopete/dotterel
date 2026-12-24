@@ -140,6 +140,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		press("dodge")
 	elif input.event_pressed(event, "jump"):
 		_jump_buffer_t = JUMP_BUFFER
+	else:
+		input.toggle_sprint(event)
 
 
 ## Right and down are positive, in radians.
@@ -366,6 +368,7 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	input.settle()
 	if _hitstop_t > 0.0:
 		_hitstop_t -= delta
 		return
