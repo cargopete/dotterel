@@ -336,42 +336,62 @@ fn check_transitions(s: &Stage, at: &str, problems: &mut Vec<String>) {
     }
 }
 
-/// Cycles anywhere, and stages the start cannot reach.
+/// Depth first from `root`, noting a cycle for each transition back into the path.
+fn walk<'a>(
+    stages: &BTreeMap<&'a str, &'a Stage>,
+    root: &str,
+    done: &mut BTreeSet<&'a str>,
+    cycles: &mut Vec<String>,
+) {
+    let Some((&root, &first)) = stages.get_key_value(root) else {
+        return;
+    };
+    if !done.insert(root) {
+        return;
+    }
+    // Each stage on the path with the transition to try next, and where it is on the path.
+    let mut path = vec![(root, first, 0)];
+    let mut on_path = BTreeMap::from([(root, 0)]);
+    while let Some((id, stage, tried)) = path.last_mut() {
+        let Some(t) = stage.next.get(*tried) else {
+            on_path.remove(id);
+            path.pop();
+            continue;
+        };
+        *tried += 1;
+        let to = t.to.as_str();
+        if let Some(&i) = on_path.get(to) {
+            let ids: Vec<&str> = path[i..].iter().map(|(id, ..)| *id).collect();
+            cycles.push(format!("{} -> {to}", ids.join(" -> ")));
+        } else if let Some((&to, &next)) = stages.get_key_value(to)
+            && done.insert(to)
+        {
+            on_path.insert(to, path.len());
+            path.push((to, next, 0));
+        }
+    }
+}
+
+/// Cycles anywhere, and stages the start cannot reach. Walks with its own stack: a long chain
+/// would overflow the thread's.
 fn check_graph(q: &Quest, at: &str, problems: &mut Vec<String>) {
-    fn visit<'a>(
-        q: &'a Quest,
-        id: &'a str,
-        path: &mut Vec<&'a str>,
-        done: &mut BTreeSet<&'a str>,
-        cycles: &mut Vec<String>,
-    ) {
-        if let Some(i) = path.iter().position(|p| *p == id) {
-            cycles.push(format!("{} -> {id}", path[i..].join(" -> ")));
-            return;
-        }
-        let Some(stage) = q.stage(id) else { return };
-        if !done.insert(id) {
-            return;
-        }
-        path.push(id);
-        for t in &stage.next {
-            visit(q, &t.to, path, done, cycles);
-        }
-        path.pop();
+    // The first of a repeated id, as `Quest::stage` finds it.
+    let mut stages = BTreeMap::new();
+    for s in &q.stages {
+        stages.entry(s.id.as_str()).or_insert(s);
     }
 
     let (mut done, mut cycles) = (BTreeSet::new(), Vec::new());
-    visit(q, &q.start, &mut Vec::new(), &mut done, &mut cycles);
-    let reachable = done.clone();
-    if q.stage(&q.start).is_some() {
+    walk(&stages, &q.start, &mut done, &mut cycles);
+    if stages.contains_key(q.start.as_str()) {
         for s in &q.stages {
-            if !reachable.contains(s.id.as_str()) {
+            if !done.contains(s.id.as_str()) {
                 problems.push(format!("{at} stage '{}': unreachable from start", s.id));
             }
         }
     }
     for s in &q.stages {
-        visit(q, &s.id, &mut Vec::new(), &mut done, &mut cycles);
+        walk(&stages, &s.id, &mut done, &mut cycles);
     }
     problems.extend(cycles.into_iter().map(|c| format!("{at}: cycle {c}")));
 }

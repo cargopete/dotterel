@@ -692,3 +692,23 @@ fn rejects_a_transition_that_an_earlier_one_always_beats() {
         assert_eq!(two(mode, a, b), "", "{mode} {a} {b}");
     }
 }
+
+/// A chain of `n` stages. `back` adds a second transition from every stage to the first.
+fn chain(n: usize, back: bool) -> String {
+    let mut stages: Vec<String> = (0..n)
+        .map(|i| {
+            let id = if i == 0 { "a".into() } else { format!("s{i}") };
+            let next = format!("s{}", i + 1);
+            let back = if back { r#"{"to":"a"},"# } else { "" };
+            format!(r#"{{"id":"{id}",{TALK},"next":[{back}{{"to":"{next}"}}]}}"#)
+        })
+        .collect();
+    stages.push(format!(r#"{{"id":"s{n}","outcome":"complete"}}"#));
+    quest(&stages.join(","))
+}
+
+/// A recursive walk aborts the process here on a test thread's small stack.
+#[test]
+fn a_very_long_chain_loads() {
+    QuestBook::default().load(&chain(40_000, false)).unwrap();
+}
