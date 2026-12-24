@@ -3,10 +3,15 @@ extends CanvasLayer
 
 const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
 LMB, J or F swing   RMB or K guard; raise it when he lights up to parry
-E pick up and loot   I or Tab inventory   G pack down or up
+E pick up, loot, cook at a fire   I or Tab inventory   G pack down or up
 1 eat   2 drink   C fire   R rest
 F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
 const TARGET_RANGE := 16.0
+const EFFECT_COLOURS := {
+	"Warmed": Color(0.75, 0.36, 0.1),
+	"Invigorated": Color(0.2, 0.5, 0.25),
+	"Sick": Color(0.45, 0.45, 0.1),
+}
 
 var sim: SimWorld
 var player: Player
@@ -28,6 +33,9 @@ var _target_health: Bar
 var _target_stability: Bar
 var _pain: ColorRect
 var _told_about_pack := false
+## Effect name to its badge.
+var _badges := {}
+var _spoiled := 0
 
 
 func _ready() -> void:
@@ -47,6 +55,19 @@ func _ready() -> void:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		box.add_child(b)
 	_label = _make_label(box, 16)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	for effect: String in EFFECT_COLOURS:
+		var back := StyleBoxFlat.new()
+		back.bg_color = EFFECT_COLOURS[effect]
+		back.set_content_margin_all(5)
+		back.set_corner_radius_all(5)
+		var badge := PanelContainer.new()
+		badge.add_theme_stylebox_override("panel", back)
+		_make_label(badge, 15)
+		badge.hide()
+		row.add_child(badge)
+		_badges[effect] = badge
 
 	var sky := VBoxContainer.new()
 	sky.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -131,7 +152,24 @@ func _target() -> Bandit:
 	return best
 
 
+## A badge with the game minutes left for each buff or sickness, and a word when food turns.
+func _update_food() -> void:
+	var left := {}
+	for effect: Dictionary in sim.effects():
+		left[effect["name"]] = effect["minutes"]
+	for effect: String in _badges:
+		var badge: PanelContainer = _badges[effect]
+		badge.visible = left.has(effect)
+		if badge.visible:
+			(badge.get_child(0) as Label).text = "%s %d:%02d" % [effect, left[effect] / 60, left[effect] % 60]
+	var spoiled := sim.spoiled()
+	if spoiled > _spoiled:
+		flash("Some of your food has spoiled.")
+	_spoiled = spoiled
+
+
 func _process(delta: float) -> void:
+	_update_food()
 	_message_t -= delta
 	_message.visible = _message_t > 0.0
 	_pain.color.a = move_toward(_pain.color.a, 0.0, 0.8 * delta)

@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use crate::attacks::{AttackId, attack};
 use crate::clock::{HOUR, TIME_SCALE, WorldClock};
 use crate::combat::{Defence, Guard, PARRY_IMPACT, Reaction, Stability};
-use crate::inventory::{Container, Inventory, ItemId, LootBag, PICKUP_RANGE, distance, item};
+use crate::food::{Effect, WARMED_C};
+use crate::inventory::{Container, Inventory, ItemId, LootBag, PICKUP_RANGE, distance};
 use crate::modifiers::{self, Modifiers};
-use crate::needs::{NEED_MAX, Needs};
+use crate::needs::Needs;
 use crate::rng::Rng;
 use crate::temperature::{self, Thermal, WARMTH_MAX};
 use crate::vitals::Vitals;
@@ -96,6 +97,8 @@ pub struct Sim {
     pub taken: BTreeSet<u32>,
     /// Bags of loose items on the ground, keyed by an id from the same counter as actors.
     pub loot: BTreeMap<u32, LootBag>,
+    /// Food buffs and sickness, each until a clock second.
+    pub effects: BTreeMap<Effect, u64>,
     pub weapon_durability: f32,
     /// The player's body warmth, 0 to `WARMTH_MAX`.
     pub warmth: f32,
@@ -115,6 +118,7 @@ impl Default for Sim {
             fires: Vec::new(),
             taken: BTreeSet::new(),
             loot: BTreeMap::new(),
+            effects: BTreeMap::new(),
             weapon_durability: WEAPON_MAX,
             warmth: WARMTH_MAX,
             rng: Rng::default(),
@@ -173,7 +177,13 @@ impl Sim {
     }
 
     pub fn felt_c(&self) -> f32 {
-        temperature::felt(self.ambient_c(), self.fire_heat())
+        let felt = temperature::felt(self.ambient_c(), self.fire_heat());
+        if self.effects.contains_key(&Effect::Warmed) {
+            // A warm meal takes the chill off; it never makes anyone too hot.
+            (felt + WARMED_C).min(felt.max(temperature::HOT_C))
+        } else {
+            felt
+        }
     }
 
     pub fn thermal(&self) -> Thermal {
@@ -181,7 +191,11 @@ impl Sim {
     }
 
     pub fn modifiers(&self) -> Modifiers {
-        modifiers::player(&self.needs, self.thermal(), &self.inventory)
+        let mut m = modifiers::player(&self.needs, self.thermal(), &self.inventory);
+        for &effect in self.effects.keys() {
+            modifiers::apply(&mut m, effect);
+        }
+        m
     }
 
     pub fn spend_stamina(&mut self, id: ActorId, amount: f32) -> bool {
@@ -240,12 +254,12 @@ impl Sim {
             return Vec::new();
         }
         let mut taken = Container::default();
-        for (id, n) in b.contents.items.clone() {
-            for _ in 0..n {
-                if !self.inventory.add(id, 1) {
+        for (id, _) in b.contents.items.clone() {
+            for made in b.contents.units(id) {
+                if !self.inventory.add_at(id, 1, made) {
                     break;
                 }
-                b.contents.take(id, 1);
+                b.contents.take_unit(id, made);
                 taken.add(id, 1);
             }
         }
@@ -257,19 +271,22 @@ impl Sim {
 
     /// Throws `n` of an item on the ground, into a bag already at the player's feet if any.
     pub fn drop_item(&mut self, from_pack: bool, id: ItemId, n: u32) -> bool {
-        if n == 0 || !self.inventory.remove_from(from_pack, id, n) {
+        if n == 0 {
             return false;
         }
+        let Some(made) = self.inventory.remove_from(from_pack, id, n) else {
+            return false;
+        };
         let at = self.player_position();
         match self
             .loot
             .values_mut()
             .find(|b| distance(b.position, at) <= PICKUP_RANGE)
         {
-            Some(b) => b.contents.add(id, n),
+            Some(b) => made.into_iter().for_each(|m| b.contents.add_made(id, m)),
             None => {
                 let mut contents = Container::default();
-                contents.add(id, n);
+                made.into_iter().for_each(|m| contents.add_made(id, m));
                 self.add_bag(LootBag {
                     position: at,
                     contents,
@@ -338,22 +355,11 @@ impl Sim {
     }
 
     pub fn consume(&mut self, id: ItemId) -> bool {
-        let def = item(id);
-        if !def.usable() || !self.inventory.take(id, 1) {
-            return false;
-        }
-        if def.heal > 0.0
-            && let Some(p) = self.player_mut()
-        {
-            p.vitals.health.restore(def.heal);
-        }
-        self.needs.food = (self.needs.food + def.food).min(NEED_MAX);
-        self.needs.drink = (self.needs.drink + def.drink).min(NEED_MAX);
-        true
+        self.eat(id).is_some()
     }
 
     pub fn pick_up(&mut self, pickup: u32, id: ItemId) -> bool {
-        if self.taken.contains(&pickup) || !self.inventory.add(id, 1) {
+        if self.taken.contains(&pickup) || !self.inventory.add_at(id, 1, self.clock.seconds) {
             return false;
         }
         self.taken.insert(pickup);
@@ -424,6 +430,7 @@ impl Sim {
         }
         let now = self.clock.seconds;
         self.fires.retain(|f| f.out_at > now);
+        self.effects.retain(|_, until| *until > now);
     }
 
     /// `dt` is real seconds; the world clock runs `TIME_SCALE` faster.

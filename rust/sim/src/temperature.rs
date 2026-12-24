@@ -11,6 +11,9 @@ pub const FIRE_WARMTH_C: f32 = 15.0;
 pub const FIRE_FULL_RANGE: f32 = 2.0;
 pub const FIRE_RANGE: f32 = 4.0;
 
+/// Warmer than this is `Hot`.
+pub const HOT_C: f32 = 28.0;
+
 pub const WARMTH_MAX: f32 = 100.0;
 // Warmth per game hour.
 const COLD_LOSS: f32 = 15.0;
@@ -71,7 +74,7 @@ pub fn thermal(felt: f32) -> Thermal {
     match felt {
         t if t < 0.0 => Thermal::Freezing,
         t if t < 6.0 => Thermal::Cold,
-        t if t > 28.0 => Thermal::Hot,
+        t if t > HOT_C => Thermal::Hot,
         _ => Thermal::Comfortable,
     }
 }

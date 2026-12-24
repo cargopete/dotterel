@@ -5,7 +5,7 @@ extends CanvasLayer
 
 signal opened
 signal closed
-signal used(item: String)
+signal used(item: String, result: String)
 signal thrown(item: String)
 signal pack_drop_requested
 
@@ -103,7 +103,8 @@ func _section(title: String, from_pack: bool) -> void:
 		var item: String = stack["name"]
 		var row := HBoxContainer.new()
 		_rows.add_child(row)
-		var text := _label(row, "%s x%d   %.1f kg   %s" % [item.capitalize(), stack["count"], stack["weight"], stack["category"]], 16)
+		var state: String = stack["state"]
+		var text := _label(row, "%s x%d   %.1f kg   %s%s" % [item.capitalize(), stack["count"], stack["weight"], stack["category"], "   (%s)" % state if state else ""], 16)
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if stack["usable"]:
 			_button(row, "Use", func(): _use(item))
@@ -111,8 +112,9 @@ func _section(title: String, from_pack: bool) -> void:
 
 
 func _use(item: String) -> void:
-	if sim.consume(item):
-		used.emit(item)
+	var result := sim.eat(item)
+	if result != "":
+		used.emit(item, result)
 	refresh()
 
 
