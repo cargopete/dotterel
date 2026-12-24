@@ -2,16 +2,21 @@ class_name RestMenu
 extends CanvasLayer
 
 signal rested(sleep: int, guard: int, repair: int)
+signal roll_up_requested
 signal closed
 
 const DEFAULTS := {"sleep": 6, "guard": 2, "repair": 0}
+const PLACES := {"ground": "Rest on the ground", "bedroll": "Rest on your bedroll", "bed": "Rest at the inn"}
 
 var sim: SimWorld
 var danger := 1.0
 
-var _spins := {}
+var _title: Label
+var _sliders := {}
+var _values := {}
 var _summary: Label
 var _rest_button: Button
+var _roll_up_button: Button
 
 
 func _ready() -> void:
@@ -25,23 +30,29 @@ func _ready() -> void:
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
 
-	var title := Label.new()
-	title.text = "Rest"
-	title.add_theme_font_size_override("font_size", 24)
-	box.add_child(title)
+	_title = Label.new()
+	_title.add_theme_font_size_override("font_size", 24)
+	box.add_child(_title)
 	for key: String in DEFAULTS:
 		var row := HBoxContainer.new()
 		var label := Label.new()
 		label.text = key.capitalize()
 		label.custom_minimum_size.x = 100
 		row.add_child(label)
-		var spin := SpinBox.new()
-		spin.min_value = 0
-		spin.max_value = 12
-		spin.value = DEFAULTS[key]
-		spin.value_changed.connect(func(_v): _refresh())
-		row.add_child(spin)
-		_spins[key] = spin
+		var slider := HSlider.new()
+		slider.min_value = 0
+		slider.max_value = 12
+		slider.step = 1
+		slider.value = DEFAULTS[key]
+		slider.custom_minimum_size.x = 220
+		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		slider.value_changed.connect(func(_v): _refresh())
+		row.add_child(slider)
+		var value := Label.new()
+		value.custom_minimum_size.x = 50
+		row.add_child(value)
+		_sliders[key] = slider
+		_values[key] = value
 		box.add_child(row)
 
 	_summary = Label.new()
@@ -54,6 +65,10 @@ func _ready() -> void:
 	_rest_button.text = "Rest"
 	_rest_button.pressed.connect(_on_rest)
 	buttons.add_child(_rest_button)
+	_roll_up_button = Button.new()
+	_roll_up_button.text = "Roll up bedroll"
+	_roll_up_button.pressed.connect(_on_roll_up)
+	buttons.add_child(_roll_up_button)
 	var cancel := Button.new()
 	cancel.text = "Cancel"
 	cancel.pressed.connect(close)
@@ -68,18 +83,27 @@ func open() -> void:
 
 
 func close() -> void:
+	if not visible:
+		return
 	hide()
 	closed.emit()
 
 
 func _hours(key: String) -> int:
-	return int(_spins[key].value)
+	return int(_sliders[key].value)
 
 
 func _refresh() -> void:
 	var total := _hours("sleep") + _hours("guard") + _hours("repair")
 	var chance: float = sim.ambush_chance(_hours("sleep"), _hours("guard"), _hours("repair"), danger)
-	_summary.text = "%d of 12 hours. Ambush chance %.0f%% for each hour asleep or at repairs." % [total, chance * 100.0]
+	var shelter := sim.shelter()
+	_title.text = PLACES[shelter]
+	_roll_up_button.visible = shelter == "bedroll"
+	for key: String in _values:
+		_values[key].text = "%d h" % _hours(key)
+	_summary.text = "%d of 12 hours, until %02d:%02d. Ambush chance %.0f%% for each hour asleep or at repairs." % [total, int(sim.hour_of_day() + total) % 24, int(fmod(sim.hour_of_day(), 1.0) * 60.0), chance * 100.0]
+	if sim.thermal() == "Cold" or sim.thermal() == "Freezing":
+		_summary.text += " You are %s: sleep will do you less good. A fire or better cover helps." % sim.thermal().to_lower()
 	_rest_button.disabled = total == 0 or total > 12
 
 
@@ -89,7 +113,12 @@ func _on_rest() -> void:
 	closed.emit()
 
 
+func _on_roll_up() -> void:
+	roll_up_requested.emit()
+	close()
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if visible and event.is_action_pressed("ui_cancel"):
+	if visible and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("interact")):
 		get_viewport().set_input_as_handled()
 		close()

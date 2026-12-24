@@ -4,7 +4,6 @@ const SAVE_PATH := "user://camp.ron"
 const DANGER := 1.0
 const PICKUP_COUNT := 14
 const INTERACT_RANGE := 2.0
-const CAMP_ENEMY_RANGE := 20.0
 const ROAMER_HOME := Vector3(20, 0, -25)
 ## What lies about near Hollin Bridge, as [item, x, z]. Their pickup ids follow the firewood's, so
 ## only ever append.
@@ -36,6 +35,7 @@ var pickups: Array[Node3D] = []
 
 var _fire_nodes: Array[Node3D] = []
 var _pack_node: Node3D
+var _bedroll_node: Node3D
 ## Bag id to the sack drawn for it.
 var _bag_nodes := {}
 var _spawn_point := Vector3(0, 0.5, 0)
@@ -78,6 +78,10 @@ func _ready() -> void:
 	_place_pickups()
 	_pack_node = _pack_mesh()
 	add_child(_pack_node)
+	_bedroll_node = _bed_mesh(Color(0.42, 0.2, 0.16), 0.1)
+	_bedroll_node.hide()
+	add_child(_bedroll_node)
+	_place_inn_bed()
 	spawn_bandit(_on_ground(ROAMER_HOME), false)
 
 	hud = Hud.new()
@@ -91,6 +95,7 @@ func _ready() -> void:
 	rest_menu.danger = DANGER
 	rest_menu.rested.connect(_on_rested)
 	rest_menu.closed.connect(_on_menu_closed)
+	rest_menu.roll_up_requested.connect(_on_roll_up)
 	add_child(rest_menu)
 
 	inventory_panel = InventoryPanel.new()
@@ -101,6 +106,7 @@ func _ready() -> void:
 	inventory_panel.used.connect(_flash_eaten)
 	inventory_panel.thrown.connect(func(item): hud.flash("You drop the %s." % item))
 	inventory_panel.pack_drop_requested.connect(_on_panel_pack_drop)
+	inventory_panel.bedroll_requested.connect(_on_bedroll_used)
 	add_child(inventory_panel)
 
 	cook_menu = CookMenu.new()
@@ -213,7 +219,8 @@ func _on_panel_pack_drop() -> void:
 	inventory_panel.refresh()
 
 
-## The pack first, then a bag, then whatever else lies within reach, then cooking at a fire.
+## The pack first, then a bag, then whatever else lies within reach, then the bed or the fire,
+## whichever is closer.
 func interact() -> void:
 	if take_pack():
 		return
@@ -239,18 +246,61 @@ func interact() -> void:
 		else:
 			hud.flash("No room for it.")
 		return
-	if sim.near_fire():
+	var bed := _bed_distance()
+	if sim.near_fire() and _fire_distance() < bed:
 		open_cooking()
+	elif bed < INF:
+		open_rest()
+
+
+## Across the ground to the bed or bedroll in reach; INF if there is neither.
+func _bed_distance() -> float:
+	match sim.shelter():
+		"bed":
+			return _flat_distance(sim.inn_bed())
+		"bedroll":
+			return _flat_distance(sim.bedroll()[0])
+	return INF
+
+
+func _fire_distance() -> float:
+	var best := INF
+	for at in sim.fires():
+		best = minf(best, _flat_distance(at))
+	return best
+
+
+func _flat_distance(at: Vector3) -> float:
+	return Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length()
 
 
 func open_rest() -> void:
-	for b in bandits:
-		if b.state != Bandit.State.IDLE and b.state != Bandit.State.DEAD \
-				and b.global_position.distance_to(player.global_position) < CAMP_ENEMY_RANGE:
-			hud.flash("You cannot rest with enemies about.")
-			return
+	if sim.enemy_near():
+		hud.flash("You cannot rest with enemies about.")
+		return
 	_take_controls()
 	rest_menu.open()
+
+
+## `Use` on the bedroll in the inventory: unroll it here and lie down.
+func _on_bedroll_used() -> void:
+	if sim.bedroll().size() > 0 or not sim.lay_bedroll():
+		hud.flash("Your bedroll is already laid out.")
+		return
+	inventory_panel.close()
+	sound.cue("pack", player.global_position)
+	hud.flash("You lay out your bedroll.")
+	_sync_world()
+	open_rest()
+
+
+func _on_roll_up() -> void:
+	if sim.roll_up_bedroll():
+		sound.cue("pack", player.global_position)
+		hud.flash("You roll up your bedroll.")
+		_sync_world()
+	else:
+		hud.flash("No room for your bedroll.")
 
 
 ## For a menu: the player stands and the mouse is free, while the world carries on.
@@ -265,13 +315,18 @@ func _on_menu_closed() -> void:
 
 
 func _on_rested(sleep: int, guard: int, repair: int) -> void:
-	var r := sim.rest(sleep, guard, repair, DANGER)
-	if r[1] == 1:
-		var angle := randf() * TAU
-		spawn_bandit(_on_ground(player.global_position + Vector3(cos(angle), 0, sin(angle)) * 7.0), true)
-		hud.flash("Ambushed after %d hours." % r[0])
-	else:
-		hud.flash("You rest %d hours." % r[0])
+	var r := sim.rest(sleep, guard, repair, rest_menu.danger)
+	match r[1]:
+		1:
+			var angle := randf() * TAU
+			spawn_bandit(_on_ground(player.global_position + Vector3(cos(angle), 0, sin(angle)) * 7.0), true)
+			hud.flash("Ambushed after %d hours." % r[0])
+		2:
+			hud.flash("You cannot rest with enemies about.")
+		3:
+			hud.flash("The cold wakes you after %d hours." % r[0])
+		_:
+			hud.flash("You rest %d hours." % r[0])
 
 
 func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
@@ -298,6 +353,7 @@ func _on_defeated() -> void:
 	_defeat_handled = true
 	inventory_panel.close()
 	cook_menu.close()
+	rest_menu.close()
 	sim.defeat()
 	for b in bandits:
 		if b.get_meta("ambush", false):
@@ -359,6 +415,10 @@ func _sync_world() -> void:
 	_pack_node.visible = dropped.size() > 0
 	if _pack_node.visible:
 		_pack_node.global_position = dropped[0]
+	var bedroll := sim.bedroll()
+	_bedroll_node.visible = bedroll.size() > 0
+	if _bedroll_node.visible:
+		_bedroll_node.global_position = bedroll[0]
 
 
 func _sync_bags() -> void:
@@ -483,6 +543,42 @@ func _pack_mesh() -> Node3D:
 	var root := Node3D.new()
 	root.add_child(node)
 	root.hide()
+	return root
+
+
+## The inn's bed stands outside under its sign, on the south side of the square. No collider, so
+## nobody gets stuck on it.
+func _place_inn_bed() -> void:
+	var at := sim.inn_bed()
+	var bed := _bed_mesh(Color(0.6, 0.16, 0.14), 0.45)
+	add_child(bed)
+	bed.global_position = Vector3(at.x, terrain.height_at(at.x, at.z), at.z)
+	bed.rotation.y = PI / 2
+	var sign_text := Label3D.new()
+	sign_text.text = "Inn bed"
+	sign_text.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign_text.pixel_size = 0.006
+	sign_text.outline_size = 8
+	sign_text.position.y = 1.5
+	bed.add_child(sign_text)
+
+
+## A mattress or bedroll `height` thick with a pillow at one end.
+func _bed_mesh(blanket: Color, height: float) -> Node3D:
+	var root := Node3D.new()
+	for part: Array in [
+		[Vector3(0.8, height, 1.9), Vector3(0, height / 2, 0), blanket],
+		[Vector3(0.6, 0.12, 0.35), Vector3(0, height + 0.05, -0.7), Color(0.85, 0.82, 0.72)],
+	]:
+		var node := MeshInstance3D.new()
+		var m := BoxMesh.new()
+		m.size = part[0]
+		node.mesh = m
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = part[2]
+		node.material_override = mat
+		node.position = part[1]
+		root.add_child(node)
 	return root
 
 

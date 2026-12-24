@@ -22,10 +22,11 @@ pub enum ItemId {
     CookedMeat,
     Bread,
     Stew,
+    Bedroll,
 }
 
 impl ItemId {
-    pub const ALL: [ItemId; 10] = [
+    pub const ALL: [ItemId; 11] = [
         ItemId::Ration,
         ItemId::Water,
         ItemId::Firewood,
@@ -36,6 +37,7 @@ impl ItemId {
         ItemId::CookedMeat,
         ItemId::Bread,
         ItemId::Stew,
+        ItemId::Bedroll,
     ];
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -49,6 +51,7 @@ pub enum Category {
     Drink,
     Medicine,
     Material,
+    Gear,
 }
 
 impl Category {
@@ -58,6 +61,7 @@ impl Category {
             Category::Drink => "drink",
             Category::Medicine => "medicine",
             Category::Material => "material",
+            Category::Gear => "gear",
         }
     }
 }
@@ -299,6 +303,7 @@ impl Inventory {
         contents.add(ItemId::Water, 2);
         contents.add(ItemId::Ration, 2);
         contents.add(ItemId::Firewood, 4);
+        contents.add(ItemId::Bedroll, 1);
         Self {
             pouch,
             pack: Some(Backpack {

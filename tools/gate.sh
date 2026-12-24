@@ -65,6 +65,18 @@ stills() {
     done
 }
 
+# Stage 2 from looting to morning. A script error does not fail Godot's exit code, so look for it.
+survival() {
+    local log status=0
+    log=$(mktemp) || return 1
+    timeout 180s godot --headless --path godot --fixed-fps 60 -s res://tests/survival.gd >"$log" 2>&1 || status=$?
+    grep -E '^(ok|FAIL|SCRIPT ERROR)|failure' "$log"
+    if grep -q '^SCRIPT ERROR' "$log"; then status=1; fi
+    rm -f "$log"
+    return "$status"
+}
+
+check survival survival
 check vista vista
 check playthrough tools/playthrough.sh artifacts/vistas
 check stills stills

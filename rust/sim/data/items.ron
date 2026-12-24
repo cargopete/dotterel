@@ -9,4 +9,5 @@
     (id: CookedMeat, name: "cooked meat", weight: 0.4, stack: 5, category: Food, food: 350.0, drink: 0.0, heal: 0.0, keeps_h: 72, effect: Some((Warmed, 1))),
     (id: Bread, name: "bread", weight: 0.3, stack: 5, category: Food, food: 200.0, drink: 0.0, heal: 0.0, keeps_h: 96, effect: Some((Invigorated, 1))),
     (id: Stew, name: "stew", weight: 1.2, stack: 3, category: Food, food: 500.0, drink: 250.0, heal: 0.0, keeps_h: 60, effect: Some((Warmed, 3))),
+    (id: Bedroll, name: "bedroll", weight: 2.0, stack: 1, category: Gear, food: 0.0, drink: 0.0, heal: 0.0),
 ]

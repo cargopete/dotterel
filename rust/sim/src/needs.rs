@@ -34,9 +34,9 @@ impl Needs {
         drop(&mut self.rest, REST_HOURS);
     }
 
-    /// Eight hours of sleep from empty is a full night.
-    pub fn sleep_hour(&mut self) {
-        self.rest = (self.rest + NEED_MAX / 8.0).min(NEED_MAX);
+    /// Eight good hours of sleep from empty is a full night. `quality` is 1.0 for a good hour.
+    pub fn sleep_hour(&mut self, quality: f32) {
+        self.rest = (self.rest + NEED_MAX / 8.0 * quality).min(NEED_MAX);
     }
 
     pub fn hungry(&self) -> bool {

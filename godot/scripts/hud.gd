@@ -4,7 +4,7 @@ extends CanvasLayer
 const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
 LMB, J or F swing   RMB or K guard; raise it when he lights up to parry
 E pick up, loot, cook at a fire   I or Tab inventory   G pack down or up
-1 eat   2 drink   C fire   R rest
+1 eat   2 drink   C fire   R rest   E at a bed or bedroll to sleep
 F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
 const TARGET_RANGE := 16.0
 const EFFECT_COLOURS := {
@@ -25,6 +25,8 @@ var _label: Label
 var _clock: Label
 var _warmth: Bar
 var _warmth_label: Label
+var _fatigue: Bar
+var _fatigue_label: Label
 var _help: Label
 var _message: Label
 var _message_t := 0.0
@@ -82,6 +84,11 @@ func _ready() -> void:
 	sky.add_child(_warmth)
 	_warmth_label = _make_label(sky, 16)
 	_warmth_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fatigue = Bar.make(Vector2(180, 10), Color(0.6, 0.5, 0.8))
+	_fatigue.size_flags_horizontal = Control.SIZE_SHRINK_END
+	sky.add_child(_fatigue)
+	_fatigue_label = _make_label(sky, 16)
+	_fatigue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_target_box = VBoxContainer.new()
 	_target_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -199,6 +206,9 @@ func _process(delta: float) -> void:
 	_warmth.set_values(warmth)
 	_warmth.fill_colour = Color(0.9, 0.5, 0.15) if thermal == "Comfortable" or thermal == "Hot" else Color(0.35, 0.6, 0.9)
 	_warmth_label.text = "Warmth %.0f%%   %s" % [warmth * 100.0, thermal]
+	var fatigue: float = 1.0 - n[2] / 1000.0
+	_fatigue.set_values(fatigue)
+	_fatigue_label.text = "Fatigue %.0f%%%s" % [fatigue * 100.0, "   Tired" if statuses.has("Tired") else ""]
 	_label.text = "\n".join([
 		"%.0f °C, feels %.0f °C" % [t[0], t[1]],
 		"Food %.0f%%   Drink %.0f%%   Rest %.0f%%   Blade %.0f%%" % [n[0] / 10.0, n[1] / 10.0, n[2] / 10.0, sim.weapon_durability()],

@@ -37,12 +37,15 @@ beyond what the prototype already has.
 - **Debug on the mannequin first:** when movement, camera or melee looks off, isolate the cause on the gray-box or mannequin before touching art or regenerating meshes.
 - **Same-camera A/B with rollback:** keep the last playable version intact, compare visual or feel changes from the exact same camera and scripted inputs, and revert if the new take is worse.
 
-## Stage 2: Outward survival loop
+## Stage 2: Outward survival loop (done)
 
 - Day, night, warmth and campfire heat (#18)
 - Inventory, backpack and looting (#19)
 - Cooking and spoilage (#20)
 - Rest, sleep and the survival playthrough gate (#21)
+
+Sleep is better by a fire and worse in the cold; a bedroll keeps some of the cold out, and the inn
+bed in Hollin Bridge keeps out all of it and is safe from ambush.
 
 ## Stage 3: quests and villagers
 
