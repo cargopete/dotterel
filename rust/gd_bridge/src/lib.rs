@@ -6,7 +6,7 @@ use sim::inventory::{ItemId, item};
 use sim::quest::Event;
 use sim::rest::{INN_BED, Interrupt, RestPlan};
 use sim::temperature::WARMTH_MAX;
-use sim::{ActorId, ActorKind, HitOutcome, Sim};
+use sim::{ActorId, ActorKind, HitOutcome, PlayerCharacter, Sim};
 
 struct Dotterel;
 
@@ -82,8 +82,38 @@ fn attack_id(name: &GString) -> Option<AttackId> {
     parsed
 }
 
+impl SimWorld {
+    fn p1(&self) -> i64 {
+        self.sim.players[0].actor.into()
+    }
+
+    fn character(&self, player: i64) -> Option<&PlayerCharacter> {
+        self.sim.character(id(player))
+    }
+}
+
+/// The `*_for` methods take a player's actor id, as returned by `spawn("player")` for P1 and by
+/// `add_player` for the others. The same name without `_for` means P1. An id that is no player's
+/// gets an empty or false answer.
 #[godot_api]
 impl SimWorld {
+    /// Adds another player with their own starting kit and returns their actor id. Not saved yet:
+    /// loading drops everyone but P1.
+    #[func]
+    fn add_player(&mut self, name: GString) -> i64 {
+        self.sim.add_player(&name.to_string()).into()
+    }
+
+    /// Actor ids of the players, P1 first.
+    #[func]
+    fn players(&self) -> PackedInt64Array {
+        self.sim
+            .players
+            .iter()
+            .map(|c| i64::from(c.actor))
+            .collect()
+    }
+
     #[func]
     fn spawn(&mut self, kind: GString) -> i64 {
         match ActorKind::parse(&kind.to_string()) {
@@ -160,7 +190,12 @@ impl SimWorld {
     /// with "+sick" if it turned the stomach.
     #[func]
     fn eat(&mut self, item: GString) -> GString {
-        match item_id(&item).and_then(|i| self.sim.eat(i)) {
+        self.eat_for(self.p1(), item)
+    }
+
+    #[func]
+    fn eat_for(&mut self, player: i64, item: GString) -> GString {
+        match item_id(&item).and_then(|i| self.sim.eat_for(id(player), i)) {
             None => GString::new(),
             Some(e) if e.sick => GString::from(&format!("{}+sick", e.freshness.as_str())),
             Some(e) => e.freshness.as_str().into(),
@@ -170,8 +205,13 @@ impl SimWorld {
     /// The best thing to eat that has not spoiled, or "".
     #[func]
     fn best_food(&self) -> GString {
+        self.best_food_for(self.p1())
+    }
+
+    #[func]
+    fn best_food_for(&self, player: i64) -> GString {
         self.sim
-            .best_food()
+            .best_food_for(id(player))
             .map_or_else(GString::new, |i| item(i).name.as_str().into())
     }
 
@@ -180,9 +220,23 @@ impl SimWorld {
         self.sim.near_fire()
     }
 
+    #[func]
+    fn near_fire_for(&self, player: i64) -> bool {
+        self.sim.near_fire_for(id(player))
+    }
+
     /// Campfire recipes as {name, needs, minutes, ready}.
     #[func]
     fn recipes(&self) -> Array<VarDictionary> {
+        self.recipes_for(self.p1())
+    }
+
+    #[func]
+    fn recipes_for(&self, player: i64) -> Array<VarDictionary> {
+        let actor = id(player);
+        if self.character(player).is_none() {
+            return Array::new();
+        }
         recipes()
             .iter()
             .map(|r| {
@@ -190,14 +244,15 @@ impl SimWorld {
                     .inputs
                     .iter()
                     .map(|&(i, n)| {
-                        format!("{n} {} (have {})", item(i).name, self.sim.sound_count(i))
+                        let have = self.sim.sound_count_for(actor, i);
+                        format!("{n} {} (have {have})", item(i).name)
                     })
                     .collect();
                 vdict! {
                     "name" => item(r.output).name.as_str(),
                     "needs" => needs.join(", "),
                     "minutes" => r.minutes as i64,
-                    "ready" => self.sim.has_ingredients(r),
+                    "ready" => self.sim.has_ingredients_for(actor, r),
                 }
             })
             .collect()
@@ -206,7 +261,12 @@ impl SimWorld {
     /// Returns "" on success, else why not.
     #[func]
     fn cook(&mut self, output: GString) -> GString {
-        match item_id(&output).map(|i| self.sim.cook(i)) {
+        self.cook_for(self.p1(), output)
+    }
+
+    #[func]
+    fn cook_for(&mut self, player: i64, output: GString) -> GString {
+        match item_id(&output).map(|i| self.sim.cook_for(id(player), i)) {
             Some(Err(e)) => GString::from(&e.to_string()),
             Some(Ok(())) => GString::new(),
             None => "There is no such recipe.".into(),
@@ -216,16 +276,28 @@ impl SimWorld {
     /// Spoiled units in the pouch and pack.
     #[func]
     fn spoiled(&self) -> i64 {
-        self.sim.inventory.spoiled(self.sim.clock.seconds).into()
+        self.spoiled_for(self.p1())
+    }
+
+    #[func]
+    fn spoiled_for(&self, player: i64) -> i64 {
+        let now = self.sim.clock.seconds;
+        self.character(player)
+            .map_or(0, |c| c.inventory.spoiled(now).into())
     }
 
     /// Active buffs and sickness as {name, minutes}.
     #[func]
     fn effects(&self) -> Array<VarDictionary> {
+        self.effects_for(self.p1())
+    }
+
+    #[func]
+    fn effects_for(&self, player: i64) -> Array<VarDictionary> {
         let now = self.sim.clock.seconds;
-        self.sim
-            .effects
-            .iter()
+        self.character(player)
+            .into_iter()
+            .flat_map(|c| &c.effects)
             .map(|(e, until)| {
                 vdict! {
                     "name" => e.as_str(),
@@ -238,11 +310,16 @@ impl SimWorld {
     /// Takes what can be carried from a bag within reach, as "2 ration" strings.
     #[func]
     fn loot(&mut self, bag: i64) -> PackedStringArray {
+        self.loot_for(self.p1(), bag)
+    }
+
+    #[func]
+    fn loot_for(&mut self, player: i64, bag: i64) -> PackedStringArray {
         let Ok(bag) = u32::try_from(bag) else {
             return PackedStringArray::new();
         };
         self.sim
-            .loot_bag(bag)
+            .loot_bag_for(id(player), bag)
             .into_iter()
             .map(|(i, n)| GString::from(&format!("{n} {}", item(i).name)))
             .collect()
@@ -263,16 +340,29 @@ impl SimWorld {
 
     #[func]
     fn drop_item(&mut self, from_pack: bool, item: GString, count: i64) -> bool {
+        self.drop_item_for(self.p1(), from_pack, item, count)
+    }
+
+    #[func]
+    fn drop_item_for(&mut self, player: i64, from_pack: bool, item: GString, count: i64) -> bool {
         let Ok(count) = u32::try_from(count) else {
             return false;
         };
-        item_id(&item).is_some_and(|i| self.sim.drop_item(from_pack, i, count))
+        item_id(&item).is_some_and(|i| self.sim.drop_item_for(id(player), from_pack, i, count))
     }
 
     /// Inventory rows of the pouch, or of the pack if it is worn.
     #[func]
     fn stacks(&self, from_pack: bool) -> Array<VarDictionary> {
-        let inv = &self.sim.inventory;
+        self.stacks_for(self.p1(), from_pack)
+    }
+
+    #[func]
+    fn stacks_for(&self, player: i64, from_pack: bool) -> Array<VarDictionary> {
+        let Some(c) = self.character(player) else {
+            return Array::new();
+        };
+        let inv = &c.inventory;
         let container = if from_pack {
             inv.worn().map(|p| &p.contents)
         } else {
@@ -301,16 +391,28 @@ impl SimWorld {
     /// [weight carried, capacity]
     #[func]
     fn carry(&self) -> PackedFloat32Array {
-        let inv = &self.sim.inventory;
-        [inv.weight(), inv.capacity()].into_iter().collect()
+        self.carry_for(self.p1())
+    }
+
+    #[func]
+    fn carry_for(&self, player: i64) -> PackedFloat32Array {
+        self.character(player)
+            .into_iter()
+            .flat_map(|c| [c.inventory.weight(), c.inventory.capacity()])
+            .collect()
     }
 
     #[func]
     fn pick_up(&mut self, pickup: i64, item: GString) -> bool {
+        self.pick_up_for(self.p1(), pickup, item)
+    }
+
+    #[func]
+    fn pick_up_for(&mut self, player: i64, pickup: i64, item: GString) -> bool {
         let Ok(pickup) = u32::try_from(pickup) else {
             return false;
         };
-        item_id(&item).is_some_and(|i| self.sim.pick_up(pickup, i))
+        item_id(&item).is_some_and(|i| self.sim.pick_up_for(id(player), pickup, i))
     }
 
     #[func]
@@ -324,28 +426,45 @@ impl SimWorld {
     }
 
     #[func]
+    fn build_fire_for(&mut self, player: i64) -> bool {
+        self.sim.build_fire_for(id(player))
+    }
+
+    #[func]
     fn fires(&self) -> PackedVector3Array {
         self.sim.fires.iter().map(|f| v3(f.position)).collect()
     }
 
     #[func]
     fn drop_pack(&mut self) -> bool {
-        let at = self.sim.player_position();
-        self.sim.inventory.drop_pack(at)
+        self.sim.drop_pack()
+    }
+
+    #[func]
+    fn drop_pack_for(&mut self, player: i64) -> bool {
+        self.sim.drop_pack_for(id(player))
     }
 
     #[func]
     fn pick_up_pack(&mut self) -> bool {
-        let at = self.sim.player_position();
-        self.sim.inventory.pick_up_pack(at)
+        self.sim.pick_up_pack()
+    }
+
+    #[func]
+    fn pick_up_pack_for(&mut self, player: i64) -> bool {
+        self.sim.pick_up_pack_for(id(player))
     }
 
     /// Empty unless the pack is lying somewhere.
     #[func]
     fn dropped_pack(&self) -> PackedVector3Array {
-        self.sim
-            .inventory
-            .dropped_at()
+        self.dropped_pack_for(self.p1())
+    }
+
+    #[func]
+    fn dropped_pack_for(&self, player: i64) -> PackedVector3Array {
+        self.character(player)
+            .and_then(|c| c.inventory.dropped_at())
             .map(v3)
             .into_iter()
             .collect()
@@ -353,33 +472,57 @@ impl SimWorld {
 
     #[func]
     fn inventory_text(&self) -> GString {
-        GString::from(&self.sim.inventory.summary())
+        self.inventory_text_for(self.p1())
+    }
+
+    #[func]
+    fn inventory_text_for(&self, player: i64) -> GString {
+        self.character(player)
+            .map_or_else(GString::new, |c| GString::from(&c.inventory.summary()))
     }
 
     #[func]
     fn weapon_durability(&self) -> f32 {
-        self.sim.weapon_durability
+        self.weapon_durability_for(self.p1())
+    }
+
+    #[func]
+    fn weapon_durability_for(&self, player: i64) -> f32 {
+        self.character(player).map_or(0.0, |c| c.weapon_durability)
     }
 
     /// [move_speed, dodge_speed, dodge_iframes as 0 or 1]
     #[func]
     fn modifiers(&self) -> PackedFloat32Array {
-        let m = self.sim.modifiers();
-        [
-            m.move_speed,
-            m.dodge_speed,
-            if m.dodge_iframes { 1.0 } else { 0.0 },
-        ]
-        .into_iter()
-        .collect()
+        self.modifiers_for(self.p1())
+    }
+
+    #[func]
+    fn modifiers_for(&self, player: i64) -> PackedFloat32Array {
+        self.sim
+            .modifiers_for(id(player))
+            .into_iter()
+            .flat_map(|m| {
+                [
+                    m.move_speed,
+                    m.dodge_speed,
+                    if m.dodge_iframes { 1.0 } else { 0.0 },
+                ]
+            })
+            .collect()
     }
 
     #[func]
     fn statuses(&self) -> PackedStringArray {
+        self.statuses_for(self.p1())
+    }
+
+    #[func]
+    fn statuses_for(&self, player: i64) -> PackedStringArray {
         self.sim
-            .modifiers()
-            .statuses
+            .modifiers_for(id(player))
             .into_iter()
+            .flat_map(|m| m.statuses)
             .map(GString::from)
             .collect()
     }
@@ -387,8 +530,15 @@ impl SimWorld {
     /// [ambient, felt] in Celsius.
     #[func]
     fn temperature(&self) -> PackedFloat32Array {
-        [self.sim.ambient_c(), self.sim.felt_c()]
+        self.temperature_for(self.p1())
+    }
+
+    #[func]
+    fn temperature_for(&self, player: i64) -> PackedFloat32Array {
+        let actor = id(player);
+        [self.sim.ambient_c_for(actor), self.sim.felt_c_for(actor)]
             .into_iter()
+            .flatten()
             .collect()
     }
 
@@ -418,7 +568,14 @@ impl SimWorld {
     /// "ground", "bedroll" or "bed": what a rest started here would be on.
     #[func]
     fn shelter(&self) -> GString {
-        self.sim.shelter().as_str().into()
+        self.shelter_for(self.p1())
+    }
+
+    #[func]
+    fn shelter_for(&self, player: i64) -> GString {
+        self.sim
+            .shelter_for(id(player))
+            .map_or_else(GString::new, |s| s.as_str().into())
     }
 
     #[func]
@@ -429,7 +586,16 @@ impl SimWorld {
     /// Empty unless the bedroll is laid out.
     #[func]
     fn bedroll(&self) -> PackedVector3Array {
-        self.sim.bedroll.map(v3).into_iter().collect()
+        self.bedroll_for(self.p1())
+    }
+
+    #[func]
+    fn bedroll_for(&self, player: i64) -> PackedVector3Array {
+        self.character(player)
+            .and_then(|c| c.bedroll)
+            .map(v3)
+            .into_iter()
+            .collect()
     }
 
     #[func]
@@ -438,13 +604,28 @@ impl SimWorld {
     }
 
     #[func]
+    fn lay_bedroll_for(&mut self, player: i64) -> bool {
+        self.sim.lay_bedroll_for(id(player))
+    }
+
+    #[func]
     fn roll_up_bedroll(&mut self) -> bool {
         self.sim.roll_up_bedroll()
     }
 
     #[func]
+    fn roll_up_bedroll_for(&mut self, player: i64) -> bool {
+        self.sim.roll_up_bedroll_for(id(player))
+    }
+
+    #[func]
     fn defeat(&mut self) {
         self.sim.defeat();
+    }
+
+    #[func]
+    fn defeat_for(&mut self, player: i64) -> bool {
+        self.sim.defeat_for(id(player))
     }
 
     #[func]
@@ -483,20 +664,40 @@ impl SimWorld {
     /// [food, drink, rest]
     #[func]
     fn needs(&self) -> PackedFloat32Array {
-        let n = self.sim.needs;
-        [n.food, n.drink, n.rest].into_iter().collect()
+        self.needs_for(self.p1())
+    }
+
+    #[func]
+    fn needs_for(&self, player: i64) -> PackedFloat32Array {
+        self.character(player)
+            .into_iter()
+            .flat_map(|c| [c.needs.food, c.needs.drink, c.needs.rest])
+            .collect()
     }
 
     /// "Freezing", "Cold", "Comfortable" or "Hot".
     #[func]
     fn thermal(&self) -> GString {
-        self.sim.thermal().as_str().into()
+        self.thermal_for(self.p1())
+    }
+
+    #[func]
+    fn thermal_for(&self, player: i64) -> GString {
+        self.sim
+            .thermal_for(id(player))
+            .map_or_else(GString::new, |t| t.as_str().into())
     }
 
     /// Body warmth, 0.0 to 1.0.
     #[func]
     fn warmth(&self) -> f32 {
-        self.sim.warmth / WARMTH_MAX
+        self.warmth_for(self.p1())
+    }
+
+    #[func]
+    fn warmth_for(&self, player: i64) -> f32 {
+        self.character(player)
+            .map_or(0.0, |c| c.warmth / WARMTH_MAX)
     }
 
     /// Runs the world on by this many game seconds with everyone standing still.

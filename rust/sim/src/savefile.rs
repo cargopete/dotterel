@@ -125,10 +125,8 @@ mod tests {
     }
 
     fn text(warmth: f32) -> String {
-        let mut sim = Sim {
-            warmth,
-            ..Sim::default()
-        };
+        let mut sim = Sim::default();
+        sim.players[0].warmth = warmth;
         sim.spawn(ActorKind::Player);
         save::to_string(&sim).unwrap()
     }

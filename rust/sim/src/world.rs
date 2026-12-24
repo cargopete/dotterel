@@ -3,16 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::attacks::{AttackId, attack};
+use crate::character::{PlayerCharacter, PlayerLook};
 use crate::clock::{HOUR, TIME_SCALE, WorldClock};
 use crate::combat::{Defence, Guard, PARRY_IMPACT, Reaction, Stability};
 use crate::food::{Effect, WARMED_C};
-use crate::inventory::{Container, Inventory, ItemId, LootBag, PICKUP_RANGE, distance};
+use crate::inventory::{Container, ItemId, LootBag, PICKUP_RANGE, distance};
 use crate::modifiers::{self, Modifiers};
-use crate::needs::Needs;
 use crate::quest::{Event, Journal, QuestBook, QuestError};
-use crate::rest::Shelter;
 use crate::rng::Rng;
-use crate::temperature::{self, Thermal, WARMTH_MAX};
+use crate::temperature::{self, Thermal};
 use crate::vitals::Vitals;
 
 pub type ActorId = u32;
@@ -91,23 +90,14 @@ pub struct HitOutcome {
 #[derive(Debug, Clone)]
 pub struct Sim {
     pub clock: WorldClock,
-    pub needs: Needs,
     pub actors: BTreeMap<ActorId, Actor>,
-    pub inventory: Inventory,
+    /// Per-player state; index 0 is P1.
+    pub players: Vec<PlayerCharacter>,
     pub fires: Vec<Fire>,
     /// World pickups already collected, so they stay gone across saves.
     pub taken: BTreeSet<u32>,
     /// Bags of loose items on the ground, keyed by an id from the same counter as actors.
     pub loot: BTreeMap<u32, LootBag>,
-    /// Food buffs and sickness, each until a clock second.
-    pub effects: BTreeMap<Effect, u64>,
-    pub weapon_durability: f32,
-    /// The player's body warmth, 0 to `WARMTH_MAX`.
-    pub warmth: f32,
-    /// Where the laid-out bedroll is.
-    pub bedroll: Option<[f32; 3]>,
-    /// Only set while a sleeping hour passes.
-    pub(crate) lying_in: Option<Shelter>,
     /// Quest progress, world flags and coin.
     pub journal: Journal,
     /// Loaded quest definitions; not saved.
@@ -124,17 +114,11 @@ impl Default for Sim {
     fn default() -> Self {
         Self {
             clock: WorldClock::starting(),
-            needs: Needs::default(),
             actors: BTreeMap::new(),
-            inventory: Inventory::starting(),
+            players: vec![PlayerCharacter::new(0, PlayerLook::default(), "Player 1")],
             fires: Vec::new(),
             taken: BTreeSet::new(),
             loot: BTreeMap::new(),
-            effects: BTreeMap::new(),
-            weapon_durability: WEAPON_MAX,
-            warmth: WARMTH_MAX,
-            bedroll: None,
-            lying_in: None,
             journal: Journal::default(),
             quest_book: QuestBook::default(),
             quest_warnings: Vec::new(),
@@ -148,6 +132,15 @@ impl Default for Sim {
 
 impl Sim {
     pub fn spawn(&mut self, kind: ActorKind) -> ActorId {
+        let id = self.insert_actor(kind);
+        // The first player actor is P1's.
+        if kind == ActorKind::Player && !self.actors.contains_key(&self.players[0].actor) {
+            self.players[0].actor = id;
+        }
+        id
+    }
+
+    pub(crate) fn insert_actor(&mut self, kind: ActorKind) -> ActorId {
         let id = self.next_id;
         self.next_id += 1;
         self.actors.insert(id, Actor::new(kind));
@@ -162,22 +155,8 @@ impl Sim {
         self.actors.get_mut(&id)
     }
 
-    pub(crate) fn player_mut(&mut self) -> Option<&mut Actor> {
-        self.actors
-            .values_mut()
-            .find(|a| a.kind == ActorKind::Player)
-    }
-
-    pub fn player_position(&self) -> [f32; 3] {
-        self.actors
-            .values()
-            .find(|a| a.kind == ActorKind::Player)
-            .map_or([0.0; 3], |a| a.position)
-    }
-
-    /// Degrees the warmest lit fire adds where the player stands. Fires do not stack.
-    pub fn fire_heat(&self) -> f32 {
-        let p = self.player_position();
+    /// Degrees the warmest lit fire adds at `p`. Fires do not stack.
+    fn fire_heat_at(&self, p: [f32; 3]) -> f32 {
         self.fires
             .iter()
             .filter(|f| f.out_at > self.clock.seconds)
@@ -185,18 +164,18 @@ impl Sim {
             .fold(0.0, f32::max)
     }
 
-    pub fn near_fire(&self) -> bool {
-        self.fire_heat() > 0.0
+    pub(crate) fn heat_of(&self, c: &PlayerCharacter) -> f32 {
+        self.fire_heat_at(self.character_position(c.actor))
     }
 
-    pub fn ambient_c(&self) -> f32 {
-        temperature::ambient(&self.clock, self.player_position()[1])
+    fn ambient_of(&self, c: &PlayerCharacter) -> f32 {
+        temperature::ambient(&self.clock, self.character_position(c.actor)[1])
     }
 
-    pub fn felt_c(&self) -> f32 {
-        let felt = temperature::felt(self.ambient_c(), self.fire_heat());
-        let felt = self.lying_in.map_or(felt, |s| s.felt(felt));
-        if self.effects.contains_key(&Effect::Warmed) {
+    fn felt_of(&self, c: &PlayerCharacter) -> f32 {
+        let felt = temperature::felt(self.ambient_of(c), self.heat_of(c));
+        let felt = c.lying_in.map_or(felt, |s| s.felt(felt));
+        if c.effects.contains_key(&Effect::Warmed) {
             // A warm meal takes the chill off; it never makes anyone too hot.
             (felt + WARMED_C).min(felt.max(temperature::HOT_C))
         } else {
@@ -204,16 +183,60 @@ impl Sim {
         }
     }
 
-    pub fn thermal(&self) -> Thermal {
-        temperature::thermal(self.felt_c())
+    pub(crate) fn thermal_of(&self, c: &PlayerCharacter) -> Thermal {
+        temperature::thermal(self.felt_of(c))
     }
 
-    pub fn modifiers(&self) -> Modifiers {
-        let mut m = modifiers::player(&self.needs, self.thermal(), &self.inventory);
-        for &effect in self.effects.keys() {
+    fn modifiers_of(&self, c: &PlayerCharacter) -> Modifiers {
+        let mut m = modifiers::player(&c.needs, self.thermal_of(c), &c.inventory);
+        for &effect in c.effects.keys() {
             modifiers::apply(&mut m, effect);
         }
         m
+    }
+
+    pub fn fire_heat(&self) -> f32 {
+        self.heat_of(&self.players[0])
+    }
+
+    pub fn near_fire(&self) -> bool {
+        self.near_fire_for(self.players[0].actor)
+    }
+
+    pub fn near_fire_for(&self, actor: ActorId) -> bool {
+        self.character(actor).is_some_and(|c| self.heat_of(c) > 0.0)
+    }
+
+    pub fn ambient_c(&self) -> f32 {
+        self.ambient_of(&self.players[0])
+    }
+
+    pub fn ambient_c_for(&self, actor: ActorId) -> Option<f32> {
+        self.character(actor).map(|c| self.ambient_of(c))
+    }
+
+    pub fn felt_c(&self) -> f32 {
+        self.felt_of(&self.players[0])
+    }
+
+    pub fn felt_c_for(&self, actor: ActorId) -> Option<f32> {
+        self.character(actor).map(|c| self.felt_of(c))
+    }
+
+    pub fn thermal(&self) -> Thermal {
+        self.thermal_of(&self.players[0])
+    }
+
+    pub fn thermal_for(&self, actor: ActorId) -> Option<Thermal> {
+        self.character(actor).map(|c| self.thermal_of(c))
+    }
+
+    pub fn modifiers(&self) -> Modifiers {
+        self.modifiers_of(&self.players[0])
+    }
+
+    pub fn modifiers_for(&self, actor: ActorId) -> Option<Modifiers> {
+        self.character(actor).map(|c| self.modifiers_of(c))
     }
 
     pub fn spend_stamina(&mut self, id: ActorId, amount: f32) -> bool {
@@ -221,7 +244,8 @@ impl Sim {
             return false;
         };
         let mult = if kind == ActorKind::Player {
-            self.modifiers().stamina_burn
+            let c = self.character(id).unwrap_or(&self.players[0]);
+            self.modifiers_of(c).stamina_burn
         } else {
             1.0
         };
@@ -265,7 +289,14 @@ impl Sim {
     /// Takes everything the player can carry from a bag within reach and returns what was taken.
     /// An emptied bag is removed.
     pub fn loot_bag(&mut self, bag: u32) -> Vec<(ItemId, u32)> {
-        let from = self.player_position();
+        self.loot_bag_for(self.players[0].actor, bag)
+    }
+
+    pub fn loot_bag_for(&mut self, actor: ActorId, bag: u32) -> Vec<(ItemId, u32)> {
+        let Some(i) = self.index_of(actor) else {
+            return Vec::new();
+        };
+        let from = self.character_position(actor);
         let Some(b) = self.loot.get_mut(&bag) else {
             return Vec::new();
         };
@@ -275,7 +306,7 @@ impl Sim {
         let mut taken = Container::default();
         for (id, _) in b.contents.items.clone() {
             for made in b.contents.units(id) {
-                if !self.inventory.add_at(id, 1, made) {
+                if !self.players[i].inventory.add_at(id, 1, made) {
                     break;
                 }
                 b.contents.take_unit(id, made);
@@ -290,13 +321,20 @@ impl Sim {
 
     /// Throws `n` of an item on the ground, into a bag already at the player's feet if any.
     pub fn drop_item(&mut self, from_pack: bool, id: ItemId, n: u32) -> bool {
+        self.drop_item_for(self.players[0].actor, from_pack, id, n)
+    }
+
+    pub fn drop_item_for(&mut self, actor: ActorId, from_pack: bool, id: ItemId, n: u32) -> bool {
+        let Some(i) = self.index_of(actor) else {
+            return false;
+        };
         if n == 0 {
             return false;
         }
-        let Some(made) = self.inventory.remove_from(from_pack, id, n) else {
+        let Some(made) = self.players[i].inventory.remove_from(from_pack, id, n) else {
             return false;
         };
-        let at = self.player_position();
+        let at = self.character_position(actor);
         match self
             .loot
             .values_mut()
@@ -348,10 +386,12 @@ impl Sim {
         let target_kind = self.actor(target).filter(|a| a.vitals.alive())?.kind;
         let mut damage = def.damage;
         if self.actor(attacker)?.kind == ActorKind::Player {
-            if self.weapon_durability <= 0.0 {
+            let i = self.index_of(attacker).unwrap_or(0);
+            let blade = &mut self.players[i].weapon_durability;
+            if *blade <= 0.0 {
                 damage *= 0.5;
             }
-            self.weapon_durability = (self.weapon_durability - 1.0).max(0.0);
+            *blade = (*blade - 1.0).max(0.0);
         }
         let Some(defence) = defence else {
             return self.apply_hit(target, damage, def.impact);
@@ -393,7 +433,16 @@ impl Sim {
     }
 
     pub fn pick_up(&mut self, pickup: u32, id: ItemId) -> bool {
-        if self.taken.contains(&pickup) || !self.inventory.add_at(id, 1, self.clock.seconds) {
+        self.pick_up_for(self.players[0].actor, pickup, id)
+    }
+
+    /// World pickups are shared: once one player has it, it is gone for both.
+    pub fn pick_up_for(&mut self, actor: ActorId, pickup: u32, id: ItemId) -> bool {
+        let Some(i) = self.index_of(actor) else {
+            return false;
+        };
+        let now = self.clock.seconds;
+        if self.taken.contains(&pickup) || !self.players[i].inventory.add_at(id, 1, now) {
             return false;
         }
         self.taken.insert(pickup);
@@ -401,25 +450,65 @@ impl Sim {
     }
 
     pub fn build_fire(&mut self) -> bool {
-        if !self.inventory.take(ItemId::Firewood, FIRE_WOOD) {
+        self.build_fire_for(self.players[0].actor)
+    }
+
+    pub fn build_fire_for(&mut self, actor: ActorId) -> bool {
+        let Some(i) = self.index_of(actor) else {
+            return false;
+        };
+        if !self.players[i].inventory.take(ItemId::Firewood, FIRE_WOOD) {
             return false;
         }
         let out_at = self.clock.seconds + FIRE_HOURS * HOUR;
         self.fires.push(Fire {
-            position: self.player_position(),
+            position: self.character_position(actor),
             out_at,
         });
         true
     }
 
-    /// Robbed of the pouch, pack left where you fell, a quarter of health burnt (up to
-    /// `DEFEAT_BURN_LIMIT`), six hours gone.
+    pub fn drop_pack(&mut self) -> bool {
+        self.drop_pack_for(self.players[0].actor)
+    }
+
+    pub fn drop_pack_for(&mut self, actor: ActorId) -> bool {
+        let at = self.character_position(actor);
+        self.character_mut(actor)
+            .is_some_and(|c| c.inventory.drop_pack(at))
+    }
+
+    pub fn pick_up_pack(&mut self) -> bool {
+        self.pick_up_pack_for(self.players[0].actor)
+    }
+
+    /// Only ever this player's own pack.
+    pub fn pick_up_pack_for(&mut self, actor: ActorId) -> bool {
+        let at = self.character_position(actor);
+        self.character_mut(actor)
+            .is_some_and(|c| c.inventory.pick_up_pack(at))
+    }
+
     pub fn defeat(&mut self) {
-        let at = self.player_position();
-        self.pass_time(6 * HOUR);
-        self.inventory.rob_pouch();
-        self.inventory.drop_pack(at);
-        if let Some(p) = self.player_mut() {
+        self.defeat_for(self.players[0].actor);
+    }
+
+    /// Robbed of the pouch, pack left where you fell, a quarter of health burnt (up to
+    /// `DEFEAT_BURN_LIMIT`), six hours gone. While a partner is still standing no time passes: the
+    /// clock is shared, and they would live through those hours without having played them.
+    pub fn defeat_for(&mut self, actor: ActorId) -> bool {
+        let Some(i) = self.index_of(actor) else {
+            return false;
+        };
+        let at = self.character_position(actor);
+        if self.standing().all(|other| other == i) {
+            self.pass_time(6 * HOUR);
+        }
+        let c = &mut self.players[i];
+        c.inventory.rob_pouch();
+        c.inventory.drop_pack(at);
+        c.warmth = c.warmth.max(DEFEAT_WARMTH);
+        if let Some(p) = self.actors.get_mut(&actor) {
             let h = &mut p.vitals.health;
             let room = h.max * DEFEAT_BURN_LIMIT - h.burnt;
             h.burn((h.max * DEFEAT_BURNS_HEALTH).min(room.max(0.0)));
@@ -428,7 +517,7 @@ impl Sim {
             p.stability = Stability::default();
             p.guard = Guard::default();
         }
-        self.warmth = self.warmth.max(DEFEAT_WARMTH);
+        true
     }
 
     /// Lets the world run on with the player standing still, in steps short enough that the
@@ -443,28 +532,38 @@ impl Sim {
     }
 
     pub(crate) fn pass_time(&mut self, game_seconds: u64) {
-        let m = self.modifiers();
-        let (thermal, heat) = (self.thermal(), self.fire_heat());
-        self.warmth = temperature::warm(self.warmth, thermal, heat, game_seconds as f32);
-        let chilled = self.warmth <= 0.0 && matches!(thermal, Thermal::Cold | Thermal::Freezing);
+        // Everyone's conditions are read before the clock moves.
+        let before: Vec<_> = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.joined)
+            .map(|(i, c)| (i, self.modifiers_of(c), self.thermal_of(c), self.heat_of(c)))
+            .collect();
         self.clock.advance(game_seconds);
-        self.needs
-            .tick(game_seconds as f32, m.food_drain, m.drink_drain);
-        let drain = m.health_drain_per_s * game_seconds as f32 / TIME_SCALE as f32;
-        if drain > 0.0
-            && let Some(p) = self.player_mut()
-        {
-            p.vitals.take_damage(drain);
-        }
-        if chilled && let Some(p) = self.player_mut() {
-            let s = &mut p.vitals.stamina;
-            let room = s.max * CHILL_BURN_LIMIT - s.burnt;
-            let burn = CHILL_BURN_PER_HOUR * game_seconds as f32 / HOUR as f32;
-            s.burn(burn.min(room.max(0.0)));
-        }
         let now = self.clock.seconds;
+        for (i, m, thermal, heat) in before {
+            let c = &mut self.players[i];
+            c.warmth = temperature::warm(c.warmth, thermal, heat, game_seconds as f32);
+            let chilled = c.warmth <= 0.0 && matches!(thermal, Thermal::Cold | Thermal::Freezing);
+            c.needs
+                .tick(game_seconds as f32, m.food_drain, m.drink_drain);
+            c.effects.retain(|_, until| *until > now);
+            let Some(p) = self.actors.get_mut(&c.actor) else {
+                continue;
+            };
+            let drain = m.health_drain_per_s * game_seconds as f32 / TIME_SCALE as f32;
+            if drain > 0.0 {
+                p.vitals.take_damage(drain);
+            }
+            if chilled {
+                let s = &mut p.vitals.stamina;
+                let room = s.max * CHILL_BURN_LIMIT - s.burnt;
+                let burn = CHILL_BURN_PER_HOUR * game_seconds as f32 / HOUR as f32;
+                s.burn(burn.min(room.max(0.0)));
+            }
+        }
         self.fires.retain(|f| f.out_at > now);
-        self.effects.retain(|_, until| *until > now);
     }
 
     /// `dt` is real seconds; the world clock runs `TIME_SCALE` faster.
@@ -473,11 +572,16 @@ impl Sim {
         self.clock_carry += dt * TIME_SCALE;
         let whole = self.clock_carry.floor();
         self.clock_carry -= whole;
-        let regen = self.modifiers().stamina_regen;
+        let p1_regen = self.modifiers().stamina_regen;
+        let regen: BTreeMap<ActorId, f32> = self
+            .players
+            .iter()
+            .map(|c| (c.actor, self.modifiers_of(c).stamina_regen))
+            .collect();
         self.pass_time(whole as u64);
-        for a in self.actors.values_mut() {
+        for (id, a) in &mut self.actors {
             let mult = if a.kind == ActorKind::Player {
-                regen
+                regen.get(id).copied().unwrap_or(p1_regen)
             } else {
                 1.0
             };
@@ -492,7 +596,9 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::needs::Needs;
     use crate::temperature::FIRE_RANGE;
+    use crate::temperature::WARMTH_MAX;
 
     #[test]
     fn clock_keeps_fractional_seconds() {
@@ -599,13 +705,11 @@ mod tests {
 
     #[test]
     fn eating_and_drinking() {
-        let mut sim = Sim {
-            needs: Needs {
-                food: 100.0,
-                drink: 100.0,
-                rest: 100.0,
-            },
-            ..Default::default()
+        let mut sim = Sim::default();
+        sim.players[0].needs = Needs {
+            food: 100.0,
+            drink: 100.0,
+            rest: 100.0,
         };
         assert!(sim.consume(ItemId::Water));
         assert!(sim.consume(ItemId::Ration));

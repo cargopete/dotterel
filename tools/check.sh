@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cargo tests, the gdext build, then the headless Godot smoke, quest, dialogue, journal, fight, movement,
-# day/night, loot, cooking, per-player input, save-file and split-screen tests.
+# day/night, loot, cooking, per-player input, co-op state, save-file and split-screen tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Keep Godot's user:// data (saves written by the smoke test) inside the checkout, so the
@@ -21,6 +21,7 @@ run() {
 }
 run -s res://tests/smoke.gd
 run -s res://tests/quests.gd
+run -s res://tests/coop_state.gd
 run --fixed-fps 60 -s res://tests/dialogue.gd
 run --fixed-fps 60 -s res://tests/journal.gd
 # A fixed step makes the scripted duels repeatable.
