@@ -16,7 +16,7 @@ const FAR_BANK_MARGIN := 8.0
 const VILLAGERS := [
 	["reeve", "Mage", ["Mage_Hat"], Vector3(3.2, -7.0, -65.0), Vector3(6.5, -7.4, 0.0)],
 	["innkeeper", "Barbarian", ["Barbarian_Hat"], Vector3(10.2, 1.2, -90.0), Vector3(8.0, 2.6, -90.0)],
-	["wenna", "Rogue", [], Vector3(-2.4, 11.0, 150.0), Vector3(-6.5, 9.8, 90.0)],
+	["wenna", "Rogue", [], Vector3(-4.6, 10.6, 150.0), Vector3(-6.5, 9.8, 90.0)],
 ]
 ## What lies about near Hollin Bridge, as [item, x, z]. Their pickup ids follow the firewood's, so
 ## only ever append.
