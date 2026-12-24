@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cargo tests, the gdext build, then the headless Godot smoke, quest, dialogue, fight, movement,
+# cargo tests, the gdext build, then the headless Godot smoke, quest, dialogue, journal, fight, movement,
 # day/night, loot and cooking tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,6 +22,7 @@ run() {
 run -s res://tests/smoke.gd
 run -s res://tests/quests.gd
 run --fixed-fps 60 -s res://tests/dialogue.gd
+run --fixed-fps 60 -s res://tests/journal.gd
 # A fixed step makes the scripted duels repeatable.
 run --fixed-fps 60 -s res://tests/fight.gd
 run --fixed-fps 60 -s res://tests/movement.gd

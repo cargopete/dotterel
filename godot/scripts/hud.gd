@@ -2,8 +2,8 @@ class_name Hud
 extends CanvasLayer
 
 const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
-LMB, J or F swing   RMB or K guard; raise it when he lights up to parry
-E talk, pick up, loot, cook   I or Tab inventory   G pack down or up
+LMB or F swing   RMB or K guard; raise it when he lights up to parry
+E talk, pick up, loot, cook   I or Tab inventory   J journal   G pack down or up
 1 eat   2 drink   C fire   R rest   E at a bed or bedroll to sleep
 F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
 const TARGET_RANGE := 16.0
@@ -27,6 +27,7 @@ var _warmth: Bar
 var _warmth_label: Label
 var _fatigue: Bar
 var _fatigue_label: Label
+var _tracker: Label
 var _help: Label
 var _message: Label
 var _message_t := 0.0
@@ -89,6 +90,13 @@ func _ready() -> void:
 	sky.add_child(_fatigue)
 	_fatigue_label = _make_label(sky, 16)
 	_fatigue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tracker = _make_label(sky, 18)
+	_tracker.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tracker.add_theme_color_override("font_color", Color(0.95, 0.75, 0.4))
+	# Gold on sunlit cobbles is faint without an edge.
+	_tracker.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.04))
+	_tracker.add_theme_constant_override("outline_size", 6)
+	_tracker.hide()
 
 	_target_box = VBoxContainer.new()
 	_target_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -133,6 +141,28 @@ func hush(on: bool) -> void:
 func flash(text: String) -> void:
 	_message.text = text
 	_message_t = 5.0
+
+
+## The tracker's one line as shown, "" while it is hidden.
+func tracker_text() -> String:
+	return _tracker.text if _tracker.visible else ""
+
+
+## The tracked quest's current goal. Read from the sim every frame, so a load needs nothing extra.
+func _update_tracker() -> void:
+	var tracked := sim.tracked_quest()
+	var goals := PackedStringArray()
+	var title := ""
+	for o: Dictionary in sim.active_objectives():
+		if o["quest"] != tracked or o["fails"] or o["have"] >= o["need"]:
+			continue
+		title = o["title"]
+		goals.append(o["text"] + (" (%d/%d)" % [o["have"], o["need"]] if o["need"] > 1 else ""))
+		# A stage wanting all of them shows one at a time; a choice shows every way.
+		if not o["any"]:
+			break
+	_tracker.visible = not goals.is_empty()
+	_tracker.text = "%s: %s" % [title, "  or  ".join(goals)] if _tracker.visible else ""
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -182,6 +212,7 @@ func _update_food() -> void:
 
 func _process(delta: float) -> void:
 	_update_food()
+	_update_tracker()
 	_message_t -= delta
 	_message.visible = _message_t > 0.0
 	_pain.color.a = move_toward(_pain.color.a, 0.0, 0.8 * delta)

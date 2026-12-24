@@ -241,7 +241,7 @@ func _key(code: Key, pressed: bool) -> void:
 
 
 func _check_bindings(player: Player) -> void:
-	for code: Key in [KEY_J, KEY_F, KEY_Q, KEY_ALT]:
+	for code: Key in [KEY_F, KEY_Q, KEY_ALT]:
 		player.recover()
 		await _frames(60)
 		await _key(code, true)
