@@ -22,7 +22,7 @@ world, quests, professions and progression are in `docs/design/`.
   (`godot --headless --import && godot --headless -s res://dev/build_scenes.gd`, run in `godot/`
   after `cargo build -p gd_bridge`).
 - `tools/check.sh` - sim tests, bridge build, headless Godot smoke, quest, dialogue, fight, movement,
-  day/night, loot and cooking tests.
+  day/night, loot, cooking and split-screen tests.
 - `tools/playthrough.sh` - scripted playthrough: walk past the bandit, beat him, and lose to him.
 - `tools/gate.sh` - the Linux merge gate: all of the above plus fmt, clippy, the Stage 2 survival playthrough
   (`godot/tests/survival.gd`) and rendered stills
@@ -54,4 +54,5 @@ godot --headless --path godot --fixed-fps 60 -s res://tests/fight.gd -- parry 20
 ```sh
 cargo build -p gd_bridge
 godot --path godot
+godot --path godot -- --split-debug    # split screen with a stand-in second player
 ```
