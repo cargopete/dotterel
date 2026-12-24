@@ -219,6 +219,9 @@ func _lose_a_fight(label: String) -> void:
 
 func _kill_the_bandit() -> void:
 	var b: Bandit = _main.bandits[0]
+	# Wherever he had got to, meet him on open ground so that nothing comes between.
+	b.global_position = _main._on_ground(_main.camp.global_position + Vector3(0, 0, -3.0))
+	await _frames(2)
 	await _stand_at(b.global_position.x - 1.3, b.global_position.z)
 	for i in 3000:
 		if not _sim.is_alive(b.actor_id):
