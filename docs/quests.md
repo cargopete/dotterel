@@ -55,6 +55,10 @@ errors.
   taken. If none holds, the quest waits. For branching, use `"mode": "any"` with `done` conditions.
 - Talk, kill and reach events count only toward the stage the quest is in when they happen.
   A kill made before that stage does not count, so give such a stage another way out.
+- A talk in a stage that wants items counts only if they are within reach when it happens: every
+  `collect` objective met (unless `mode` is `any`), and the `item` conditions and `takes` of a
+  transition the talk can lead to. Otherwise it is forgotten and the player has to talk again. Show
+  the dialogue for that in the scene: `report_event` returns false.
 - `collect` and `flag` are checked live and do not latch. Collecting does not remove anything.
 - A transition with `takes` is passed over unless all of it is within reach (pouch and worn pack),
   and removes it when followed. This is the only way a quest takes an item.

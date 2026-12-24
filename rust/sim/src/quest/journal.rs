@@ -189,7 +189,9 @@ impl Sim {
                 self.journal.flags.remove(flag)
             };
         }
-        for (id, p) in &mut self.journal.quests {
+        // Decided for every objective before any of them moves.
+        let mut moved = Vec::new();
+        for (id, p) in &self.journal.quests {
             if p.status != QuestStatus::Active {
                 continue;
             }
@@ -200,10 +202,16 @@ impl Sim {
                 let n = event.counts_for(&o.kind);
                 let old = p.counts.get(&o.id).copied().unwrap_or(0);
                 let new = old.saturating_add(n).min(o.kind.needed());
-                if new > old {
-                    p.counts.insert(o.id.clone(), new);
-                    changed = true;
+                let talk = matches!(o.kind, ObjectiveKind::Talk { .. });
+                if new > old && (!talk || self.goods_in_hand(stage, p, o)) {
+                    moved.push((id.clone(), o.id.clone(), new));
                 }
+            }
+        }
+        for (quest, objective, new) in moved {
+            if let Some(p) = self.journal.quests.get_mut(&quest) {
+                p.counts.insert(objective, new);
+                changed = true;
             }
         }
         self.update_quests();
@@ -215,6 +223,44 @@ impl Sim {
         t.takes
             .iter()
             .all(|(item, n)| ItemId::parse(item).is_some_and(|i| self.inventory.count(i) >= *n))
+    }
+
+    /// A talk is a hand-in when the stage wants items, so one made without them is not
+    /// remembered. True if the stage's collect objectives are met (all of them must be, unless any
+    /// one objective will do) and a transition this talk can lead to has its items within reach.
+    /// Flags are not checked: dialogue may set them after the talk.
+    fn goods_in_hand(&self, stage: &Stage, p: &Progress, talk: &Objective) -> bool {
+        let collected = stage.mode == Mode::Any
+            || stage
+                .objectives
+                .iter()
+                .filter(|o| matches!(o.kind, ObjectiveKind::Collect { .. }))
+                .all(|o| self.met(o, p));
+        collected
+            && stage.next.iter().any(|t| {
+                let done: Vec<&Objective> = t
+                    .when
+                    .iter()
+                    .filter_map(|c| match c {
+                        Condition::Done { objective } => {
+                            stage.objectives.iter().find(|o| o.id == *objective)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                // In an `any` stage, a transition for other objectives is not this talk's.
+                let ours = stage.mode == Mode::All
+                    || done.is_empty()
+                    || done.iter().any(|o| o.id == talk.id);
+                ours && self.can_pay(t)
+                    && done
+                        .iter()
+                        .all(|o| !matches!(o.kind, ObjectiveKind::Collect { .. }) || self.met(o, p))
+                    && t.when
+                        .iter()
+                        .filter(|c| matches!(c, Condition::Item { .. }))
+                        .all(|c| self.holds(c, None))
+            })
     }
 
     /// The transition an active quest takes now, if any.

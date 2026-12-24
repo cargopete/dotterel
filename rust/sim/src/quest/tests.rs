@@ -496,3 +496,71 @@ fn a_book_in_a_dropped_pack_waits_for_the_pack() {
         assert_eq!(tally_stage(&sim), end);
     }
 }
+
+/// A started quest "q" whose first stage is `a`, ending in a stage "end".
+fn started(a: &str) -> Sim {
+    let mut sim = Sim::default();
+    sim.load_quests(&quest(&format!(
+        r#"{a},{{"id":"end","outcome":"complete"}}"#
+    )))
+    .unwrap();
+    sim.start_quest("q").unwrap();
+    sim
+}
+
+fn drop_wood(sim: &mut Sim) {
+    let n = sim.inventory.count(ItemId::Firewood);
+    assert!(sim.inventory.take(ItemId::Firewood, n));
+}
+
+#[test]
+fn a_talk_without_the_goods_does_not_count_later() {
+    let talk = r#"{"id":"t","type":"talk","npc":"reeve"}"#;
+    let wood = r#"{"id":"c","type":"collect","item":"firewood","count":6}"#;
+    let cond = r#"[{"type":"item","item":"firewood","count":6}]"#;
+    let stages = [
+        format!(r#"{{"id":"a","objectives":[{wood},{talk}],"next":[{{"to":"end"}}]}}"#),
+        format!(r#"{{"id":"a","objectives":[{talk}],"next":[{{"to":"end","when":{cond}}}]}}"#),
+        format!(
+            r#"{{"id":"a","objectives":[{talk}],"next":[{{"to":"end","takes":{{"firewood":6}}}}]}}"#
+        ),
+        format!(
+            r#"{{"id":"a","mode":"any","objectives":[{talk},{{"id":"f","type":"flag","flag":"other"}}],
+                "next":[{{"to":"end","when":[{{"type":"done","objective":"t"}}],"takes":{{"firewood":6}}}},
+                        {{"to":"end","when":[{{"type":"done","objective":"f"}}]}}]}}"#
+        ),
+    ];
+    for stage in stages {
+        let mut sim = started(&stage);
+        drop_wood(&mut sim);
+        assert!(!sim.report_event(Event::Talk("reeve")), "{stage}");
+        assert!(sim.inventory.add(ItemId::Firewood, 6));
+        sim.tick(0.1); // nowhere near the reeve
+        assert_eq!(sim.journal.quests["q"].stage, "a", "{stage}");
+        assert!(sim.report_event(Event::Talk("reeve")), "{stage}");
+        assert_eq!(sim.journal.quests["q"].stage, "end", "{stage}");
+    }
+}
+
+#[test]
+fn two_talks_with_the_goods_in_hand_both_count() {
+    let mut sim = started(
+        r#"{"id":"a","objectives":[{"id":"x","type":"talk","npc":"x"},{"id":"y","type":"talk","npc":"y"}],
+            "next":[{"to":"end","takes":{"firewood":1}}]}"#,
+    );
+    assert!(sim.report_event(Event::Talk("x")));
+    assert!(sim.report_event(Event::Talk("y")));
+    assert_eq!(sim.journal.quests["q"].stage, "end");
+}
+
+#[test]
+fn an_any_stage_can_still_ask_for_two_talks() {
+    let mut sim = started(
+        r#"{"id":"a","mode":"any",
+            "objectives":[{"id":"x","type":"talk","npc":"x"},{"id":"y","type":"talk","npc":"y"}],
+            "next":[{"to":"end","when":[{"type":"done","objective":"x"},{"type":"done","objective":"y"}]}]}"#,
+    );
+    assert!(sim.report_event(Event::Talk("x")));
+    assert!(sim.report_event(Event::Talk("y")));
+    assert_eq!(sim.journal.quests["q"].stage, "end");
+}
