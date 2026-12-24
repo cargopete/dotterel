@@ -39,6 +39,8 @@ const MOUSE_SENSITIVITY := 0.003
 var sim: SimWorld
 var actor_id := 0
 var controls_enabled := true
+## Where this player's controls come from.
+var input := PlayerInput.new()
 
 var _yaw: Node3D
 var _pitch: Node3D
@@ -121,31 +123,38 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not controls_enabled:
+	if not controls_enabled or not input.accepts(event):
 		return
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion and captured:
-		_yaw.rotation.y -= event.relative.x * MOUSE_SENSITIVITY
-		_pitch.rotation.x = clampf(_pitch.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.2, 0.4)
+		_turn_camera(event.relative * MOUSE_SENSITIVITY)
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif event.is_action_pressed("attack"):
+	elif input.event_pressed(event, "attack"):
 		# The first click only takes the mouse back; a key swings either way.
 		if event is InputEventMouseButton and not captured:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		else:
 			press("attack")
-	elif event.is_action_pressed("dodge"):
+	elif input.event_pressed(event, "dodge"):
 		press("dodge")
-	elif event.is_action_pressed("jump"):
+	elif input.event_pressed(event, "jump"):
 		_jump_buffer_t = JUMP_BUFFER
+	else:
+		input.toggle_sprint(event)
+
+
+## Right and down are positive, in radians.
+func _turn_camera(by: Vector2) -> void:
+	_yaw.rotation.y -= by.x
+	_pitch.rotation.x = clampf(_pitch.rotation.x - by.y, -1.2, 0.4)
 
 
 func _wish_dir() -> Vector3:
 	if not controls_enabled or _stun_t > 0.0:
 		return Vector3.ZERO
-	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	return Vector3(input.x, 0, input.y).rotated(Vector3.UP, _yaw.rotation.y)
+	var stick := input.vector("move_left", "move_right", "move_forward", "move_back")
+	return Vector3(stick.x, 0, stick.y).rotated(Vector3.UP, _yaw.rotation.y)
 
 
 func invulnerable() -> bool:
@@ -332,7 +341,7 @@ func _lower_guard() -> void:
 
 func _update_guard(delta: float) -> void:
 	var free := controls_enabled and _stun_t <= 0.0 and _dodge_t < 0.0 and not swinging()
-	if not free or not Input.is_action_pressed("guard"):
+	if not free or not input.pressed("guard"):
 		_lower_guard()
 		_guard_rest += delta
 		return
@@ -353,9 +362,13 @@ func _process(delta: float) -> void:
 	_shake = move_toward(_shake, 0.0, 0.5 * delta)
 	_camera.h_offset = randf_range(-_shake, _shake)
 	_camera.v_offset = randf_range(-_shake, _shake)
+	if controls_enabled:
+		var turn := input.look() * input.look_sensitivity * delta
+		_turn_camera(turn)
 
 
 func _physics_process(delta: float) -> void:
+	input.settle()
 	if _hitstop_t > 0.0:
 		_hitstop_t -= delta
 		return
@@ -399,7 +412,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		var speed := WALK_SPEED
 		var moving := dir.length() > 0.1
-		_sprinting = moving and not guarding() and Input.is_action_pressed("sprint") and sim.spend_stamina(actor_id, SPRINT_COST_PER_S * delta)
+		_sprinting = moving and not guarding() and input.pressed("sprint") and sim.spend_stamina(actor_id, SPRINT_COST_PER_S * delta)
 		if _sprinting:
 			speed = SPRINT_SPEED
 		speed *= sim.modifiers()[0]

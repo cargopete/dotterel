@@ -44,6 +44,7 @@ var inventory_panel: InventoryPanel
 var cook_menu: CookMenu
 var dialogue_panel: DialoguePanel
 var journal_panel: JournalPanel
+var router: InputRouter
 var villagers: Array[Villager] = []
 var camp: BanditCamp
 var _camp_text: Dictionary
@@ -119,6 +120,7 @@ func _ready() -> void:
 
 	rest_menu = RestMenu.new()
 	rest_menu.sim = sim
+	rest_menu.input = player.input
 	rest_menu.danger = DANGER
 	rest_menu.rested.connect(_on_rested)
 	rest_menu.closed.connect(_on_menu_closed)
@@ -127,6 +129,7 @@ func _ready() -> void:
 
 	inventory_panel = InventoryPanel.new()
 	inventory_panel.sim = sim
+	inventory_panel.input = player.input
 	inventory_panel.can_open = func(): return player.controls_enabled
 	inventory_panel.opened.connect(_take_controls)
 	inventory_panel.closed.connect(_on_menu_closed)
@@ -138,12 +141,14 @@ func _ready() -> void:
 
 	cook_menu = CookMenu.new()
 	cook_menu.sim = sim
+	cook_menu.input = player.input
 	cook_menu.cooked.connect(_on_cooked)
 	cook_menu.closed.connect(_on_menu_closed)
 	add_child(cook_menu)
 
 	dialogue_panel = DialoguePanel.new()
 	dialogue_panel.sim = sim
+	dialogue_panel.input = player.input
 	dialogue_panel.closed.connect(_on_menu_closed)
 	dialogue_panel.closed.connect(func(): hud.hush(false))
 	add_child(dialogue_panel)
@@ -151,6 +156,7 @@ func _ready() -> void:
 
 	journal_panel = JournalPanel.new()
 	journal_panel.sim = sim
+	journal_panel.input = player.input
 	journal_panel.can_open = func(): return player.controls_enabled
 	journal_panel.opened.connect(_take_controls)
 	journal_panel.opened.connect(func(): hud.hush(true))
@@ -158,6 +164,12 @@ func _ready() -> void:
 	journal_panel.closed.connect(func(): hud.hush(false))
 	add_child(journal_panel)
 	player.hurt.connect(func(_result): journal_panel.close())
+
+	# Last, so that it sees each event before anything that acts on it.
+	router = InputRouter.new()
+	add_child(router)
+	router.add_source(player.input)
+	hud.router = router
 
 
 func _process(_delta: float) -> void:
@@ -183,32 +195,35 @@ func _physics_process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not player.controls_enabled:
+	var input := player.input
+	if not player.controls_enabled or not input.accepts(event):
 		return
-	if event.is_action_pressed("save"):
+	if input.event_pressed(event, "save"):
 		hud.flash("Saved." if save_game() else "Save failed.")
-	elif event.is_action_pressed("load"):
+	elif input.event_pressed(event, "load"):
 		if load_game():
 			hud.flash("Loaded.")
 		elif FileAccess.file_exists(save_path):
 			hud.flash("The save cannot be read. It is left as it is, and saving keeps a copy.")
 		else:
 			hud.flash("No save to load.")
-	elif event.is_action_pressed("interact"):
+	elif input.event_pressed(event, "interact"):
 		interact()
-	elif event.is_action_pressed("eat"):
+	elif input.event_pressed(event, "eat"):
 		eat(sim.best_food(), "Nothing fit to eat within reach.")
-	elif event.is_action_pressed("drink"):
+	elif input.event_pressed(event, "drink"):
 		drink()
-	elif event.is_action_pressed("build_fire"):
+	elif input.event_pressed(event, "build_fire"):
 		hud.flash("You build a fire." if sim.build_fire() else "A fire takes two firewood, within reach.")
-	elif event.is_action_pressed("drop_pack"):
+	elif input.event_pressed(event, "drop_pack"):
 		if not drop_pack() and not take_pack():
 			hud.flash("Your pack is out of reach.")
-	elif event.is_action_pressed("mute"):
+	elif input.event_pressed(event, "mute"):
 		hud.flash("Sound off." if sound.toggle_mute() else "Sound on.")
-	elif event.is_action_pressed("rest"):
+	elif input.event_pressed(event, "rest"):
 		open_rest()
+	elif input.event_pressed(event, "system"):
+		hud.flash("Hold Options: Square saves, Triangle loads, Circle mutes, Cross shows help.")
 
 
 ## Eats or drinks one of `item`; "" means there is nothing suitable.
@@ -475,7 +490,7 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	# Placed before it enters the tree: a body that starts at the origin and then moves shoves
 	# or carries off a player standing there.
 	b.position = at
-	b.died.connect(func(): hud.flash("The bandit is down. E takes what he carried."))
+	b.died.connect(func(): hud.flash("The bandit is down. %s takes what he carried." % Glyphs.label("interact", player.input)))
 	add_child(b)
 	bandits.append(b)
 	sound.follow_bandit(b)
