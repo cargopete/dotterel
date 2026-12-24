@@ -36,6 +36,8 @@ world, quests, professions and progression are in `docs/design/`.
 
 ## Checks
 
+Before a pull request, follow [verify.md](verify.md).
+
 ```sh
 tools/check.sh
 tools/playthrough.sh             # headless, a few seconds; run check.sh first
