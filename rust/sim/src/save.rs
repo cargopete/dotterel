@@ -10,7 +10,7 @@ use crate::needs::Needs;
 use crate::quest::Journal;
 use crate::rng::Rng;
 use crate::temperature::WARMTH_MAX;
-use crate::world::{Actor, ActorId, Fire, WEAPON_MAX};
+use crate::world::{Actor, ActorId, ActorKind, Fire, WEAPON_MAX};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
@@ -92,7 +92,14 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
     let file = SaveFile::V2(Box::new(SaveV2 {
         clock: sim.clock,
         needs: sim.needs,
-        actors: sim.actors.clone(),
+        // Only P1 is saved until the format carries a second character, so their actor is left
+        // out rather than loading back as a stray.
+        actors: sim
+            .actors
+            .iter()
+            .filter(|(id, _)| sim.index_of(**id).is_none_or(|i| i == 0))
+            .map(|(id, a)| (*id, a.clone()))
+            .collect(),
         next_id: sim.next_id,
         inventory: sim.inventory.clone(),
         fires: sim.fires.clone(),
@@ -116,23 +123,31 @@ pub fn from_str(s: &str) -> Result<Sim, SaveError> {
         SaveFile::V1(v1) => Box::new(SaveV2::from(v1)),
         SaveFile::V2(v2) => v2,
     };
-    Ok(Sim {
+    let mut sim = Sim {
         clock: v.clock,
-        needs: v.needs,
         actors: v.actors,
         next_id: v.next_id,
-        inventory: v.inventory,
         fires: v.fires,
         taken: v.taken,
-        weapon_durability: v.weapon_durability,
         rng: v.rng,
-        warmth: v.warmth,
         loot: v.loot,
-        effects: v.effects,
-        bedroll: v.bedroll,
         journal: v.journal,
         ..Sim::default()
-    })
+    };
+    let p1 = sim
+        .actors
+        .iter()
+        .find(|(_, a)| a.kind == ActorKind::Player)
+        .map_or(0, |(id, _)| *id);
+    let c = &mut sim.players[0];
+    c.actor = p1;
+    c.needs = v.needs;
+    c.inventory = v.inventory;
+    c.weapon_durability = v.weapon_durability;
+    c.warmth = v.warmth;
+    c.effects = v.effects;
+    c.bedroll = v.bedroll;
+    Ok(sim)
 }
 
 #[cfg(test)]
@@ -185,10 +200,8 @@ mod tests {
 
     #[test]
     fn warmth_is_saved_and_old_saves_load_warm() {
-        let mut sim = Sim {
-            warmth: 37.5,
-            ..Sim::default()
-        };
+        let mut sim = Sim::default();
+        sim.players[0].warmth = 37.5;
         sim.spawn(ActorKind::Player);
         let text = to_string(&sim).unwrap();
         assert_eq!(from_str(&text).unwrap().warmth, 37.5);
@@ -219,12 +232,13 @@ mod tests {
         let p = sim.spawn(ActorKind::Player);
         let b = sim.spawn(ActorKind::Bandit);
         sim.apply_hit(b, 999.0, 0.0);
-        sim.inventory.add_at(ItemId::RawMeat, 1, sim.clock.seconds);
+        let now = sim.clock.seconds;
+        sim.inventory.add_at(ItemId::RawMeat, 1, now);
         sim.pick_up(3, ItemId::Berries);
         sim.build_fire();
         sim.actor_mut(p).unwrap().position = [1.0, 0.0, 1.0];
         assert!(sim.lay_bedroll());
-        sim.effects.insert(Effect::Warmed, sim.clock.seconds + 60);
+        sim.effects.insert(Effect::Warmed, now + 60);
         sim.warmth = 41.0;
         sim.needs.rest = 123.0;
 

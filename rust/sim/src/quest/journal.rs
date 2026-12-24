@@ -380,7 +380,7 @@ impl Sim {
         }
         // Perishables are dated on handover, not from the start of the world.
         let made = self.clock.seconds;
-        let inventory = &mut self.inventory;
+        let inventory = &mut self.players[0].inventory;
         self.journal.owed.retain(|item, n| {
             while *n > 0 && inventory.add_at(*item, 1, made) {
                 *n -= 1;
