@@ -8,6 +8,11 @@ use super::def::{Condition, Mode, ObjectiveKind, Quest, Stage, Transition};
 use crate::ActorKind;
 use crate::inventory::{self, ItemId};
 
+/// Problems listed before the rest are only counted.
+const MOST_PROBLEMS: usize = 50;
+/// Stages of a cycle named before its middle is left out.
+const MOST_NAMED: usize = 8;
+
 #[derive(Debug, thiserror::Error)]
 pub enum QuestError {
     #[error("bad quest JSON: {0}")]
@@ -62,6 +67,11 @@ impl QuestBook {
             validate(q, &mut problems);
         }
         if !problems.is_empty() {
+            if problems.len() > MOST_PROBLEMS {
+                let more = problems.len() - MOST_PROBLEMS;
+                problems.truncate(MOST_PROBLEMS);
+                problems.push(format!("and {more} more problems"));
+            }
             return Err(QuestError::Invalid(problems));
         }
         self.quests
@@ -361,8 +371,23 @@ fn walk<'a>(
         *tried += 1;
         let to = t.to.as_str();
         if let Some(&i) = on_path.get(to) {
-            let ids: Vec<&str> = path[i..].iter().map(|(id, ..)| *id).collect();
-            cycles.push(format!("{} -> {to}", ids.join(" -> ")));
+            let names = |from: &[(&str, &Stage, usize)]| {
+                let ids: Vec<&str> = from.iter().map(|(id, ..)| *id).collect();
+                ids.join(" -> ")
+            };
+            let cycle = &path[i..];
+            let named = if cycle.len() <= MOST_NAMED {
+                names(cycle)
+            } else {
+                let half = MOST_NAMED / 2;
+                format!(
+                    "{} -> ({} more) -> {}",
+                    names(&cycle[..half]),
+                    cycle.len() - MOST_NAMED,
+                    names(&cycle[cycle.len() - half..])
+                )
+            };
+            cycles.push(format!("{named} -> {to}"));
         } else if let Some((&to, &next)) = stages.get_key_value(to)
             && done.insert(to)
         {

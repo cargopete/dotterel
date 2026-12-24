@@ -699,7 +699,11 @@ fn chain(n: usize, back: bool) -> String {
         .map(|i| {
             let id = if i == 0 { "a".into() } else { format!("s{i}") };
             let next = format!("s{}", i + 1);
-            let back = if back { r#"{"to":"a"},"# } else { "" };
+            let back = if back {
+                r#"{"to":"a","when":[{"type":"flag","flag":"x"}]},"#
+            } else {
+                ""
+            };
             format!(r#"{{"id":"{id}",{TALK},"next":[{back}{{"to":"{next}"}}]}}"#)
         })
         .collect();
@@ -711,4 +715,19 @@ fn chain(n: usize, back: bool) -> String {
 #[test]
 fn a_very_long_chain_loads() {
     QuestBook::default().load(&chain(40_000, false)).unwrap();
+}
+
+#[test]
+fn the_error_for_a_very_broken_file_stays_short() {
+    let mut book = QuestBook::default();
+    let e = book.load(&chain(5_000, true)).unwrap_err();
+    let text = e.to_string();
+    assert!(text.len() < 10_000, "{} bytes", text.len());
+    assert!(text.contains("cycle a -> a"), "{text}");
+    assert!(text.contains("more problems"), "{text}");
+    assert!(
+        text.contains("more) ->"),
+        "a long cycle names its ends: {text}"
+    );
+    assert!(e.problems().len() <= 51);
 }
