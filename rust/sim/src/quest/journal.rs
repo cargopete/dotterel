@@ -313,9 +313,55 @@ impl Sim {
         );
     }
 
+    fn warn_quest(&mut self, message: String) {
+        if !self.quest_warnings.contains(&message) {
+            self.quest_warnings.push(message);
+        }
+    }
+
+    /// Fits saved progress to definitions that have changed since. A quest that is gone keeps its
+    /// progress, in case it comes back. One whose stage is gone starts over from the first stage,
+    /// without that stage's rewards. One whose stage is now final ends there.
+    fn reconcile_quests(&mut self) {
+        let active: Vec<String> = self
+            .journal
+            .quests
+            .iter()
+            .filter(|(_, p)| p.status == QuestStatus::Active)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in active {
+            let Some(quest) = self.quest_book.get(&id) else {
+                self.warn_quest(format!("quest '{id}' is not loaded; its progress is kept"));
+                continue;
+            };
+            let Some(p) = self.journal.quests.get_mut(&id) else {
+                continue;
+            };
+            let mut message = None;
+            if quest.stage(&p.stage).is_none() {
+                message = Some(format!(
+                    "quest '{id}': stage '{}' no longer exists; back to stage '{}'",
+                    p.stage, quest.start
+                ));
+                p.stage.clone_from(&quest.start);
+                p.counts.clear();
+            }
+            let ended = quest.stage(&p.stage).is_some_and(|s| s.outcome.is_some());
+            let stage = p.stage.clone();
+            if ended {
+                self.enter_stage(&id, &stage);
+            }
+            if let Some(message) = message {
+                self.warn_quest(message);
+            }
+        }
+    }
+
     /// Advances every quest as far as it will go and hands over owed items. Runs each tick, which
     /// is how inventory changes reach collect objectives. Ends because stages form a DAG.
     pub fn update_quests(&mut self) {
+        self.reconcile_quests();
         loop {
             let step = self
                 .journal

@@ -21,6 +21,8 @@ const TICK_S: f64 = 0.1;
 pub struct SimWorld {
     sim: Sim,
     accumulator: f64,
+    /// How many of the sim's quest warnings have been printed.
+    warned: usize,
     base: Base<Node>,
 }
 
@@ -30,6 +32,7 @@ impl INode for SimWorld {
         Self {
             sim: Sim::default(),
             accumulator: 0.0,
+            warned: 0,
             base,
         }
     }
@@ -40,6 +43,10 @@ impl INode for SimWorld {
             self.sim.tick(TICK_S);
             self.accumulator -= TICK_S;
         }
+        for warning in self.sim.quest_warnings.iter().skip(self.warned) {
+            godot_warn!("{warning}");
+        }
+        self.warned = self.sim.quest_warnings.len();
     }
 }
 
@@ -642,6 +649,12 @@ impl SimWorld {
             .map_or_else(GString::new, |p| GString::from(&p.stage))
     }
 
+    /// Where a save and the loaded quests did not fit, and what was done about it.
+    #[func]
+    fn quest_warnings(&self) -> PackedStringArray {
+        self.sim.quest_warnings.iter().map(GString::from).collect()
+    }
+
     #[func]
     fn flags(&self) -> PackedStringArray {
         self.sim.journal.flags.iter().map(GString::from).collect()
@@ -679,6 +692,7 @@ impl SimWorld {
             Ok(mut sim) => {
                 sim.quest_book = std::mem::take(&mut self.sim.quest_book);
                 self.sim = sim;
+                self.warned = 0;
                 true
             }
             Err(e) => {

@@ -564,3 +564,54 @@ fn an_any_stage_can_still_ask_for_two_talks() {
     assert!(sim.report_event(Event::Talk("y")));
     assert_eq!(sim.journal.quests["q"].stage, "end");
 }
+
+const WAITING: &str = r#"{"id":"q","title":"Q","start":"a","stages":[
+    {"id":"a","rewards":{"coin":2},"objectives":[{"id":"t","type":"talk","npc":"n"}],"next":[{"to":"b"}]},
+    {"id":"b","objectives":[{"id":"u","type":"talk","npc":"m"}],"next":[{"to":"end"}]},
+    {"id":"end","outcome":"complete"}]}"#;
+
+/// Waiting in stage "b" of `WAITING`, then saved and loaded with `json` as the definitions.
+fn reloaded_with(json: &str) -> Sim {
+    let mut sim = Sim::default();
+    sim.load_quests(WAITING).unwrap();
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::Talk("n"));
+    let mut loaded = save::from_str(&save::to_string(&sim).unwrap()).unwrap();
+    loaded.load_quests(json).unwrap();
+    loaded.tick(0.1);
+    loaded.tick(0.1);
+    loaded
+}
+
+#[test]
+fn a_vanished_stage_goes_back_to_the_start_and_says_so() {
+    let sim = reloaded_with(&WAITING.replace(r#""b""#, r#""b2""#));
+    let p = &sim.journal.quests["q"];
+    assert_eq!((p.stage.as_str(), p.status), ("a", QuestStatus::Active));
+    assert_eq!(sim.active_objectives()[0].id, "t");
+    assert_eq!(sim.journal.coin, 2, "the start reward is not paid twice");
+    assert_eq!(sim.quest_warnings.len(), 1, "{:?}", sim.quest_warnings);
+    assert!(sim.quest_warnings[0].contains("stage 'b'"));
+}
+
+#[test]
+fn a_removed_quest_keeps_its_progress_and_says_so() {
+    let mut sim = reloaded_with(&WAITING.replace(r#""id":"q""#, r#""id":"other""#));
+    let p = &sim.journal.quests["q"];
+    assert_eq!((p.stage.as_str(), p.status), ("b", QuestStatus::Active));
+    assert_eq!(sim.quest_warnings.len(), 1, "{:?}", sim.quest_warnings);
+    assert!(sim.quest_warnings[0].contains("'q'"));
+    sim.load_quests(WAITING).unwrap();
+    sim.report_event(Event::Talk("m"));
+    assert_eq!(sim.journal.quests["q"].status, QuestStatus::Completed);
+}
+
+#[test]
+fn a_stage_that_became_final_is_settled() {
+    let sim = reloaded_with(
+        r#"{"id":"q","title":"Q","start":"b","stages":[
+            {"id":"b","outcome":"complete","rewards":{"coin":9}}]}"#,
+    );
+    assert_eq!(sim.journal.quests["q"].status, QuestStatus::Completed);
+    assert_eq!(sim.journal.coin, 2 + 9, "paid once");
+}

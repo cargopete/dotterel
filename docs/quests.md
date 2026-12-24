@@ -62,6 +62,10 @@ errors.
 - `collect` and `flag` are checked live and do not latch. Collecting does not remove anything.
 - A transition with `takes` is passed over unless all of it is within reach (pouch and worn pack),
   and removes it when followed. This is the only way a quest takes an item.
+- A save can outlive its quest files. A quest that is no longer loaded keeps its progress and
+  resumes if it returns. If its stage is gone it goes back to the start stage, without that stage's
+  rewards; later stages pay theirs again when re-entered. If its stage is now final, it ends there
+  and is paid. `sim.quest_warnings()` lists the first two, and they are printed as warnings.
 - A quest is started once. To fail one from outside, give a stage a `flag` objective leading to a
   `fail` stage.
 - Reward items that do not fit are held back and handed over when there is room.
@@ -78,6 +82,7 @@ sim.quest_state("cold_hearth")           # "", "active", "completed" or "failed"
 sim.quests()                             # [{id, title, status, text}], active first
 sim.tracked_quest()                      # id or ""; sim.track_quest(id) picks one
 sim.quest_stage("cold_hearth")
+sim.quest_warnings()                     # saved quests that did not fit the loaded files
 sim.flags()
 sim.coin()
 ```

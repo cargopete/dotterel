@@ -112,6 +112,8 @@ pub struct Sim {
     pub journal: Journal,
     /// Loaded quest definitions; not saved.
     pub quest_book: QuestBook,
+    /// What did not fit between saved progress and the loaded quests; not saved.
+    pub quest_warnings: Vec<String>,
     pub(crate) rng: Rng,
     pub(crate) next_id: ActorId,
     pub(crate) combat_time: f64,
@@ -135,6 +137,7 @@ impl Default for Sim {
             lying_in: None,
             journal: Journal::default(),
             quest_book: QuestBook::default(),
+            quest_warnings: Vec::new(),
             rng: Rng::default(),
             next_id: 1,
             combat_time: 0.0,
