@@ -91,6 +91,16 @@ impl Sim {
         self.players.iter_mut().find(|c| c.actor == actor)
     }
 
+    /// The indices of the players who have joined and are not dead. A dead one waits for their
+    /// defeat: no rest, and no say in anyone else's.
+    pub(crate) fn standing(&self) -> impl Iterator<Item = usize> + '_ {
+        self.players
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.joined && self.actor(c.actor).is_none_or(|a| a.vitals.alive()))
+            .map(|(i, _)| i)
+    }
+
     /// The origin if the actor does not exist.
     pub fn character_position(&self, actor: ActorId) -> [f32; 3] {
         self.actor(actor).map_or([0.0; 3], |a| a.position)
@@ -108,8 +118,9 @@ mod tests {
     use crate::attacks::AttackId;
     use crate::clock::{HOUR, WorldClock};
     use crate::inventory::ItemId;
-    use crate::rest::{RestPlan, Shelter};
+    use crate::rest::{INN_BED, RestPlan, Shelter};
     use crate::save;
+    use crate::temperature::Thermal;
 
     const P2_AT: [f32; 3] = [40.0, 1.0, 0.0];
 
@@ -261,6 +272,75 @@ mod tests {
         assert_eq!(of(&sim, p2).inventory.dropped_at(), Some(P2_AT));
         assert_eq!(sim.actor(p1).unwrap().vitals.health, health);
         assert!(sim.actor(p2).unwrap().vitals.alive());
+    }
+
+    /// 03:00, high enough up to be freezing.
+    fn freeze(sim: &mut Sim, actor: ActorId) {
+        sim.clock = WorldClock { seconds: 27 * HOUR };
+        sim.actor_mut(actor).unwrap().position = [0.0, 20.0, 0.0];
+        assert_eq!(sim.thermal_for(actor), Some(Thermal::Freezing));
+    }
+
+    fn health(sim: &Sim, actor: ActorId) -> f32 {
+        sim.actor(actor).unwrap().vitals.health.current
+    }
+
+    #[test]
+    fn one_defeat_skips_no_time_while_a_partner_stands() {
+        let (mut sim, p1, p2) = pair();
+        freeze(&mut sim, p1);
+        sim.apply_hit(p2, 999.0, 0.0);
+        let before = sim.clock.seconds;
+        assert!(sim.defeat_for(p2));
+        assert_eq!(sim.clock.seconds, before);
+        assert_eq!(health(&sim, p1), 100.0);
+        assert!(health(&sim, p2) > 0.0);
+    }
+
+    #[test]
+    fn a_defeat_of_the_whole_party_skips_six_hours_once() {
+        let (mut sim, p1, p2) = pair();
+        sim.apply_hit(p1, 999.0, 0.0);
+        sim.apply_hit(p2, 999.0, 0.0);
+        let before = sim.clock.seconds;
+        assert!(sim.defeat_for(p1));
+        assert!(sim.defeat_for(p2));
+        assert_eq!(sim.clock.seconds, before + 6 * HOUR);
+    }
+
+    #[test]
+    fn a_rest_leaves_the_dead_for_their_defeat() {
+        let (mut sim, p1, p2) = pair();
+        sim.apply_hit(p2, 999.0, 0.0);
+        sim.players[1].needs.rest = 100.0;
+        let plan = RestPlan {
+            sleep: 1,
+            guard: 0,
+            repair: 0,
+        };
+        assert_eq!(sim.rest(plan, 0.0).hours, 1);
+        assert_eq!(health(&sim, p2), 0.0);
+        assert!(sim.players[1].needs.rest <= 100.0, "no sleep for the dead");
+        assert!(sim.actor(p1).unwrap().vitals.alive());
+    }
+
+    #[test]
+    fn the_dead_do_not_disturb_a_rest() {
+        let (mut sim, p1, p2) = pair();
+        freeze(&mut sim, p2);
+        sim.apply_hit(p2, 999.0, 0.0);
+        sim.actor_mut(p1).unwrap().position = INN_BED;
+        let bandit = sim.spawn(ActorKind::Bandit);
+        sim.actor_mut(bandit).unwrap().position = [0.0, 20.0, 0.0];
+        let plan = RestPlan {
+            sleep: 4,
+            guard: 0,
+            repair: 0,
+        };
+        assert!(!sim.enemy_near());
+        assert_eq!(sim.ambush_chance(plan, 1.0), 0.0);
+        let outcome = sim.rest(plan, 1.0);
+        assert_eq!((outcome.hours, outcome.interrupted), (4, None));
     }
 
     #[test]

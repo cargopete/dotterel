@@ -164,10 +164,10 @@ impl Sim {
         true
     }
 
-    /// Whether a living bandit is close to anyone who is playing.
+    /// Whether a living bandit is close to anyone who is standing.
     pub fn enemy_near(&self) -> bool {
-        self.players.iter().filter(|c| c.joined).any(|c| {
-            let p = self.character_position(c.actor);
+        self.standing().any(|i| {
+            let p = self.character_position(self.players[i].actor);
             self.actors.values().any(|a| {
                 a.kind == ActorKind::Bandit
                     && a.vitals.alive()
@@ -179,9 +179,8 @@ impl Sim {
     /// Per sleeping or repairing hour for this plan, here. The inn is safe. With two players it
     /// is the more exposed one that counts.
     pub fn ambush_chance(&self, plan: RestPlan, danger: f64) -> f64 {
-        self.players
-            .iter()
-            .filter(|c| c.joined)
+        self.standing()
+            .map(|i| &self.players[i])
             .map(|c| match self.shelter_of(c) {
                 Shelter::Bed => 0.0,
                 _ => plan.ambush_chance(danger, self.heat_of(c) > 0.0),
@@ -203,12 +202,12 @@ impl Sim {
         }
         let p = self.ambush_chance(plan, danger);
         let shelters: Vec<(usize, Shelter)> = self
-            .players
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.joined)
-            .map(|(i, c)| (i, self.shelter_of(c)))
+            .standing()
+            .map(|i| (i, self.shelter_of(&self.players[i])))
             .collect();
+        if shelters.is_empty() {
+            return outcome;
+        }
         let hours = std::iter::repeat_n(Activity::Sleep, plan.sleep as usize)
             .chain(std::iter::repeat_n(Activity::Repair, plan.repair as usize))
             .chain(std::iter::repeat_n(Activity::Guard, plan.guard as usize));
@@ -232,7 +231,7 @@ impl Sim {
         outcome
     }
 
-    /// False if the cold cut the hour short. Everyone playing rests through the same hour.
+    /// False if the cold cut the hour short. Everyone standing rests through the same hour.
     fn rest_hour(&mut self, activity: Activity, shelters: &[(usize, Shelter)]) -> bool {
         // Only a sleeper is under the covers.
         if activity == Activity::Sleep {

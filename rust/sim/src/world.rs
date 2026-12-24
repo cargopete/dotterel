@@ -494,13 +494,16 @@ impl Sim {
     }
 
     /// Robbed of the pouch, pack left where you fell, a quarter of health burnt (up to
-    /// `DEFEAT_BURN_LIMIT`), six hours gone. The hours pass for everyone.
+    /// `DEFEAT_BURN_LIMIT`), six hours gone. While a partner is still standing no time passes: the
+    /// clock is shared, and they would live through those hours without having played them.
     pub fn defeat_for(&mut self, actor: ActorId) -> bool {
         let Some(i) = self.index_of(actor) else {
             return false;
         };
         let at = self.character_position(actor);
-        self.pass_time(6 * HOUR);
+        if self.standing().all(|other| other == i) {
+            self.pass_time(6 * HOUR);
+        }
         let c = &mut self.players[i];
         c.inventory.rob_pouch();
         c.inventory.drop_pack(at);
