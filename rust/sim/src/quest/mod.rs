@@ -8,7 +8,7 @@ mod load;
 pub use def::{
     Condition, Mode, Objective, ObjectiveKind, Outcome, Quest, Rewards, Stage, Transition,
 };
-pub use journal::{Event, Journal, ObjectiveView, Progress, QuestStatus, StartError};
+pub use journal::{Event, Journal, ObjectiveView, Progress, QuestStatus, QuestView, StartError};
 pub use load::{QuestBook, QuestError};
 
 #[cfg(test)]

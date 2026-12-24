@@ -275,3 +275,53 @@ fn reward_food_is_fresh_when_handed_over() {
     assert_eq!(sim.inventory.count(ItemId::Bread), 1);
     assert_eq!(sim.inventory.spoiled(sim.clock.seconds), 0);
 }
+
+#[test]
+fn the_journal_lists_quests_and_the_tracked_choice_is_saved() {
+    let mut sim = at_the_road();
+    let other = SAMPLE
+        .replace("cold_hearth", "other_hearth")
+        .replace("A Cold Hearth", "Another");
+    sim.load_quests(&other).unwrap();
+    assert_eq!(sim.tracked_quest().as_deref(), Some("cold_hearth"));
+    assert!(!sim.track_quest("other_hearth"), "not started");
+    sim.start_quest("other_hearth").unwrap();
+    assert!(sim.track_quest("other_hearth"));
+
+    let mut loaded = save::from_str(&save::to_string(&sim).unwrap()).unwrap();
+    loaded.quest_book = std::mem::take(&mut sim.quest_book);
+    assert_eq!(loaded.tracked_quest().as_deref(), Some("other_hearth"));
+
+    let warnings: Vec<_> = loaded
+        .active_objectives()
+        .into_iter()
+        .filter(|o| o.quest == "cold_hearth")
+        .map(|o| (o.id, o.any, o.fails))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            ("fight".into(), true, false),
+            ("slip".into(), true, false),
+            ("late".into(), true, true)
+        ]
+    );
+
+    assert!(loaded.report_event(Event::Reach("far_bank")));
+    // The second quest still waits for its talk, so it is listed ahead of the finished one.
+    let views: Vec<_> = loaded
+        .quest_views()
+        .into_iter()
+        .map(|q| (q.id, q.status))
+        .collect();
+    assert_eq!(
+        views,
+        [
+            ("other_hearth".into(), QuestStatus::Active),
+            ("cold_hearth".into(), QuestStatus::Completed)
+        ]
+    );
+    assert!(!loaded.track_quest("cold_hearth"), "finished");
+    assert!(loaded.report_event(Event::Talk("reeve")));
+    assert_eq!(loaded.tracked_quest().as_deref(), Some("other_hearth"));
+}

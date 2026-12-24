@@ -41,6 +41,7 @@ var rest_menu: RestMenu
 var inventory_panel: InventoryPanel
 var cook_menu: CookMenu
 var dialogue_panel: DialoguePanel
+var journal_panel: JournalPanel
 var villagers: Array[Villager] = []
 var sound: Soundscape
 var bandits: Array[Bandit] = []
@@ -138,6 +139,16 @@ func _ready() -> void:
 	dialogue_panel.closed.connect(func(): hud.hush(false))
 	add_child(dialogue_panel)
 	player.hurt.connect(func(_result): dialogue_panel.close())
+
+	journal_panel = JournalPanel.new()
+	journal_panel.sim = sim
+	journal_panel.can_open = func(): return player.controls_enabled
+	journal_panel.opened.connect(_take_controls)
+	journal_panel.opened.connect(func(): hud.hush(true))
+	journal_panel.closed.connect(_on_menu_closed)
+	journal_panel.closed.connect(func(): hud.hush(false))
+	add_child(journal_panel)
+	player.hurt.connect(func(_result): journal_panel.close())
 
 
 func _process(_delta: float) -> void:
@@ -435,6 +446,7 @@ func _on_defeated() -> void:
 	_defeat_handled = true
 	inventory_panel.close()
 	dialogue_panel.close()
+	journal_panel.close()
 	cook_menu.close()
 	rest_menu.close()
 	sim.defeat()

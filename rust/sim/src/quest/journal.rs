@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::def::{Condition, Mode, Objective, ObjectiveKind, Outcome, Stage};
+use super::def::{Condition, Mode, Objective, ObjectiveKind, Outcome, Quest, Stage};
 use crate::Sim;
 use crate::inventory::{Inventory, ItemId};
 
@@ -44,6 +44,9 @@ pub struct Journal {
     pub coin: u32,
     /// Reward items that did not fit; handed over as room appears.
     pub owed: BTreeMap<ItemId, u32>,
+    /// The quest the player chose to follow; see `Sim::tracked_quest`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracked: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +103,34 @@ pub struct ObjectiveView {
     pub target: String,
     pub have: u32,
     pub need: u32,
+    /// Any one of the stage's objectives finishes it, not all of them.
+    pub any: bool,
+    /// Meeting it can only fail the quest: a warning, not a goal.
+    pub fails: bool,
+}
+
+/// One started quest, finished or not, for the journal screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuestView {
+    pub id: String,
+    pub title: String,
+    pub status: QuestStatus,
+    /// The journal entry of the current stage, or of the one it ended on.
+    pub text: String,
+}
+
+fn only_fails(quest: &Quest, stage: &Stage, objective: &str) -> bool {
+    let mut outcomes = stage
+        .next
+        .iter()
+        .filter(|t| {
+            t.when
+                .iter()
+                .any(|c| matches!(c, Condition::Done { objective: o } if o == objective))
+        })
+        .map(|t| quest.stage(&t.to).and_then(|s| s.outcome))
+        .peekable();
+    outcomes.peek().is_some() && outcomes.all(|o| o == Some(Outcome::Fail))
 }
 
 fn have(o: &Objective, p: &Progress, flags: &BTreeSet<String>, inv: &Inventory) -> u32 {
@@ -275,8 +306,57 @@ impl Sim {
                 target: o.kind.target().into(),
                 have: have(o, p, &self.journal.flags, &self.inventory),
                 need: o.kind.needed(),
+                any: stage.mode == Mode::Any,
+                fails: only_fails(quest, stage, &o.id),
             }));
         }
         out
+    }
+
+    /// Every started quest that is still defined, active ones first.
+    pub fn quest_views(&self) -> Vec<QuestView> {
+        let mut out: Vec<QuestView> = self
+            .journal
+            .quests
+            .iter()
+            .filter_map(|(id, p)| {
+                let quest = self.quest_book.get(id)?;
+                Some(QuestView {
+                    id: id.clone(),
+                    title: quest.title.clone(),
+                    status: p.status,
+                    text: quest.stage(&p.stage)?.text.clone(),
+                })
+            })
+            .collect();
+        out.sort_by_key(|q| q.status != QuestStatus::Active);
+        out
+    }
+
+    /// The chosen quest while it is active, otherwise the first active one.
+    pub fn tracked_quest(&self) -> Option<String> {
+        let active: Vec<String> = self
+            .quest_views()
+            .into_iter()
+            .filter(|q| q.status == QuestStatus::Active)
+            .map(|q| q.id)
+            .collect();
+        self.journal
+            .tracked
+            .clone()
+            .filter(|id| active.contains(id))
+            .or_else(|| active.into_iter().next())
+    }
+
+    /// False, and nothing changes, unless `id` is an active quest.
+    pub fn track_quest(&mut self, id: &str) -> bool {
+        let active = self
+            .quest_views()
+            .iter()
+            .any(|q| q.id == id && q.status == QuestStatus::Active);
+        if active {
+            self.journal.tracked = Some(id.into());
+        }
+        active
     }
 }

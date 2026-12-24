@@ -564,7 +564,7 @@ impl SimWorld {
     }
 
     /// One dictionary per objective of every active quest: quest, title, stage, stage_text, id,
-    /// text, type, target, have, need.
+    /// text, type, target, have, need, any, fails.
     #[func]
     fn active_objectives(&self) -> Array<VarDictionary> {
         self.sim
@@ -586,9 +586,40 @@ impl SimWorld {
                 d.set("type", o.kind);
                 d.set("have", o.have);
                 d.set("need", o.need);
+                d.set("any", o.any);
+                d.set("fails", o.fails);
                 d
             })
             .collect()
+    }
+
+    /// One dictionary per started quest, active ones first: id, title, status, text.
+    #[func]
+    fn quests(&self) -> Array<VarDictionary> {
+        self.sim
+            .quest_views()
+            .iter()
+            .map(|q| {
+                let mut d = VarDictionary::new();
+                d.set("id", q.id.as_str());
+                d.set("title", q.title.as_str());
+                d.set("status", q.status.as_str());
+                d.set("text", q.text.as_str());
+                d
+            })
+            .collect()
+    }
+
+    /// The quest the HUD follows, "" when none is active.
+    #[func]
+    fn tracked_quest(&self) -> GString {
+        GString::from(&self.sim.tracked_quest().unwrap_or_default())
+    }
+
+    /// False unless `quest` is active.
+    #[func]
+    fn track_quest(&mut self, quest: GString) -> bool {
+        self.sim.track_quest(&quest.to_string())
     }
 
     /// "active", "completed", "failed", or "" if never started.
