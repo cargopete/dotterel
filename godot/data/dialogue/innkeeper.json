@@ -1,7 +1,13 @@
 {
+  "_wording": "tally_* text is an UNAPPROVED draft for issue #25; see godot/data/WORDING.md",
   "id": "innkeeper",
   "name": "Bram, innkeeper",
   "entries": [
+    { "when": [{ "quest": "reeves_tally", "stage": "found" }], "node": "tally_found" },
+    { "when": [{ "quest": "reeves_tally", "stage": "returned" }], "node": "tally_returned" },
+    { "when": [{ "quest": "reeves_tally", "stage": "kept" }], "node": "tally_kept" },
+    { "when": [{ "quest": "reeves_tally", "stage": "search" }], "node": "tally_waiting" },
+    { "when": [{ "quest": "reeves_tally", "stage": "camp" }], "node": "tally_waiting" },
     { "when": [{ "flag": "road_clear" }], "node": "road_clear" },
     { "when": [{ "flag": "refused_reeve" }, { "quest": "cold_hearth", "state": "" }], "node": "gossip" },
     { "node": "greet" }
@@ -10,6 +16,7 @@
     "greet": {
       "line": "Bed's outside, under the sign. The room it was in has a hole where the roof likes to be.",
       "choices": [
+        { "text": "Anything need doing?", "when": [{ "quest": "reeves_tally", "state": "" }], "to": "tally_offer" },
         { "text": "Outside?", "to": "outside" },
         { "text": "What's the news?", "to": "news" },
         { "text": "Goodbye." }
@@ -25,11 +32,63 @@
     },
     "gossip": {
       "line": "Heard you told the reeve no. Brave, or cold-blooded, and you'll want to be the second by nightfall.",
-      "choices": [{ "text": "Word travels." }]
+      "choices": [{ "text": "Anything need doing?", "when": [{ "quest": "reeves_tally", "state": "" }], "to": "tally_offer" }, { "text": "Word travels." }]
     },
     "road_clear": {
       "line": "Road's clear, they say. I had a whole speech ready about not travelling at night.",
-      "choices": [{ "text": "Save it." }]
+      "choices": [{ "text": "Anything need doing?", "when": [{ "quest": "reeves_tally", "state": "" }], "to": "tally_offer" }, { "text": "Save it." }]
+    },
+    "tally_offer": {
+      "line": "The man on the road had the reeve's tally book off his cart. Every debt in the village is in it, and mine run to a second page.",
+      "choices": [
+        { "text": "I'll find it.", "do": [{ "start_quest": "reeves_tally" }], "to": "tally_where" },
+        { "text": "Why would you want it found?", "to": "tally_why" },
+        { "text": "Not my business." }
+      ]
+    },
+    "tally_why": {
+      "line": "I don't, much. But a bandit who can read is worse than a reeve who can.",
+      "choices": [
+        { "text": "All right. I'll find it.", "do": [{ "start_quest": "reeves_tally" }], "to": "tally_where" },
+        { "text": "Some other time." }
+      ]
+    },
+    "tally_where": {
+      "line": "He sleeps north-east of the village, when he isn't robbing it. Think about who you bring that book to.",
+      "choices": [
+        { "text": "I'll think about it." }
+      ]
+    },
+    "tally_waiting": {
+      "line": "North-east. A man with a blade and somebody else's ledger, you can't miss him.",
+      "choices": [
+        { "text": "Right." }
+      ]
+    },
+    "tally_found": {
+      "line": "Is that what I think it is? I'm not looking. What happens to it now?",
+      "choices": [
+        { "text": "It stays in my pack.", "do": [{ "set_flag": "tally_keep" }], "to": "tally_keep" },
+        { "text": "Still deciding." }
+      ]
+    },
+    "tally_keep": {
+      "line": "Then it was never found, and I never owed anybody. Have something hot.",
+      "choices": [
+        { "text": "Gladly." }
+      ]
+    },
+    "tally_returned": {
+      "line": "You gave it back. Honest, they call that, and they don't have to pay my slate.",
+      "choices": [
+        { "text": "Sorry." }
+      ]
+    },
+    "tally_kept": {
+      "line": "Never seen a tally book in my life. Nor have you.",
+      "choices": [
+        { "text": "Never." }
+      ]
     }
   }
 }

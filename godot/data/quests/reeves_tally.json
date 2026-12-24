@@ -35,7 +35,7 @@
       "mode": "any",
       "objectives": [
         { "id": "give", "type": "flag", "flag": "tally_give_reeve", "text": "Return the book to the reeve" },
-        { "id": "keep", "type": "flag", "flag": "tally_keep", "text": "Or tell Bram you are keeping it" }
+        { "id": "keep", "type": "flag", "flag": "tally_keep", "text": "Tell Bram you are keeping it" }
       ],
       "next": [
         { "to": "returned", "when": [{ "type": "done", "objective": "give" }], "takes": { "tally book": 1 } },
