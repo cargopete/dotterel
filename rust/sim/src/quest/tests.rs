@@ -326,6 +326,17 @@ fn the_journal_lists_quests_and_the_tracked_choice_is_saved() {
     assert_eq!(loaded.tracked_quest().as_deref(), Some("other_hearth"));
 }
 
+#[test]
+fn starting_a_quest_does_not_move_the_tracker() {
+    let mut sim = at_the_road();
+    let earlier = SAMPLE
+        .replace("cold_hearth", "a_hearth")
+        .replace("A Cold Hearth", "Another");
+    sim.load_quests(&earlier).unwrap();
+    sim.start_quest("a_hearth").unwrap();
+    assert_eq!(sim.tracked_quest().as_deref(), Some("cold_hearth"));
+}
+
 const DELIVERY: &str = r#"{ "id": "q", "title": "Q", "start": "a", "stages": [
     { "id": "a", "objectives": [{ "id": "t", "type": "flag", "flag": "hand_over" }],
       "next": [{ "to": "b", "takes": { "firewood": 3 } }] },

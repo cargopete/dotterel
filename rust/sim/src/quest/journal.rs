@@ -173,6 +173,8 @@ impl Sim {
             return Err(StartError::Unavailable(id.into()));
         }
         let start = quest.start.clone();
+        // Keep following what was followed: a quest with an earlier id must not take over.
+        self.journal.tracked = self.tracked_quest();
         self.enter_stage(id, &start);
         self.update_quests();
         Ok(())
