@@ -1,0 +1,114 @@
+V2((
+    clock: (
+        seconds: 32500,
+    ),
+    needs: (
+        food: 999.6155,
+        drink: 999.42017,
+        rest: 999.3042,
+    ),
+    actors: {
+        1: (
+            kind: Player,
+            vitals: (
+                health: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 98.8,
+                    burnt: 1.1999999,
+                    max: 100.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (1.5, 0.5, -3.25),
+        ),
+        2: (
+            kind: Bandit,
+            vitals: (
+                health: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 110.0,
+                ),
+                stamina: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (0.0, 0.0, 0.0),
+        ),
+    },
+    next_id: 4,
+    inventory: (
+        pouch: (
+            items: {
+                Ration: 2,
+                Water: 1,
+                Berries: 1,
+                RawMeat: 2,
+            },
+            made: {
+                Berries: [
+                    32400,
+                ],
+                RawMeat: [
+                    32400,
+                    32400,
+                ],
+            },
+        ),
+        pack: Some((
+            id: Nomad,
+            contents: (
+                items: {
+                    Ration: 2,
+                    Water: 2,
+                    Firewood: 2,
+                },
+            ),
+            place: Worn,
+        )),
+    ),
+    fires: [
+        (
+            position: (1.5, 0.5, -3.25),
+            out_at: 61200,
+        ),
+    ],
+    taken: [
+        3,
+    ],
+    weapon_durability: 100.0,
+    rng: (104375497778401),
+    loot: {
+        3: (
+            position: (0.0, 0.0, 0.0),
+            contents: (
+                items: {
+                    Ration: 2,
+                    Water: 1,
+                    Herbs: 2,
+                },
+            ),
+        ),
+    },
+))

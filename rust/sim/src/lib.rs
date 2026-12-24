@@ -12,6 +12,7 @@ pub mod quest;
 pub mod rest;
 pub mod rng;
 pub mod save;
+pub mod savefile;
 pub mod temperature;
 pub mod vitals;
 mod world;

@@ -880,7 +880,10 @@ impl SimWorld {
     fn save_to(&self, path: GString) -> bool {
         let result = sim::save::to_string(&self.sim)
             .map_err(|e| e.to_string())
-            .and_then(|s| std::fs::write(path.to_string(), s).map_err(|e| e.to_string()));
+            .and_then(|s| {
+                sim::savefile::write(std::path::Path::new(&path.to_string()), &s)
+                    .map_err(|e| e.to_string())
+            });
         result.map_err(|e| godot_error!("save failed: {e}")).is_ok()
     }
 
