@@ -85,6 +85,8 @@ func _gather(item: String) -> void:
 
 func _run() -> void:
 	_main = load("res://main.tscn").instantiate()
+	# Never the player's own save: XDG_DATA_HOME does not move user:// on macOS.
+	_main.save_path = "user://survival.ron"
 	root.add_child(_main)
 	await _frames(60)
 	_player = _main.player
@@ -164,7 +166,7 @@ func _run() -> void:
 	_check(_main.hud._fatigue_label.text.begins_with("Fatigue "), "the HUD shows fatigue: %s" % _main.hud._fatigue_label.text)
 
 	await _key(KEY_F5)
-	var saved := FileAccess.get_file_as_string(_main.SAVE_PATH)
+	var saved := FileAccess.get_file_as_string(_main.save_path)
 	_check(saved.contains("bedroll: Some"), "F5 saves the night's end")
 	await _key(KEY_E)
 	_button(menu, "Roll up bedroll").pressed.emit()
