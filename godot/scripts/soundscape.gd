@@ -56,6 +56,11 @@ func _ready() -> void:
 
 func follow_player(p: Player) -> void:
 	player = p
+	follow_partner(p)
+
+
+## Anyone else's steps and blows. The wind and the wild stay with the first player.
+func follow_partner(p: Player) -> void:
 	_add_walker(p)
 	p.swung.connect(func(): cue("swing", p.global_position))
 	p.dodged.connect(func(): cue("dodge", p.global_position))
