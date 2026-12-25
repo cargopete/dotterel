@@ -881,3 +881,22 @@ fn a_reward_waits_rather_than_go_to_a_fallen_partner() {
     assert_eq!(rations(&sim, two), 2);
     assert!(sim.journal.owed.is_empty());
 }
+
+#[test]
+fn a_reward_the_one_who_earned_it_cannot_hold_goes_to_the_partner() {
+    let mut sim = at_the_road();
+    let one = sim.spawn(ActorKind::Player);
+    sim.players[0].actor = one;
+    let two = sim.add_player("Elia");
+    let rations = |sim: &Sim, a| sim.character(a).unwrap().inventory.count(ItemId::Ration);
+    let full = sim.character_mut(one).unwrap();
+    full.inventory.drop_pack([0.0; 3]);
+    while full.inventory.add(ItemId::Herbs, 1) {}
+    let before = (rations(&sim, one), rations(&sim, two));
+    sim.report_event_by(one, Event::Kill("bandit", 1));
+    assert_eq!(
+        (rations(&sim, one), rations(&sim, two)),
+        (before.0, before.1 + 2)
+    );
+    assert!(sim.journal.owed.is_empty());
+}

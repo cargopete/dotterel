@@ -171,6 +171,7 @@ func _ready() -> void:
 	hud.bandits = func(): return bandits
 	hud.prompt = prompt
 	hud.screen = split_screen
+	hud.partner = other_player.bind(player)
 	add_child(hud)
 
 	rest_menu = make_rest(player, hud)
@@ -355,7 +356,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not player.controls_enabled or not (sim.is_alive(player.actor_id) or input.event_pressed(event, "load")):
 		return
 	if input.event_pressed(event, "save"):
-		hud.flash("Saved." if save_game() else "Save failed.")
+		# The save holds both, so both are told.
+		var said := "Saved." if save_game() else "Save failed."
+		hud.flash(said)
+		coop.flash(said)
 	elif input.event_pressed(event, "load"):
 		# L is next to K, the guard key, so unlike F9 it asks first.
 		if event is InputEventKey and event.physical_keycode == KEY_L and not _confirmed("load"):
@@ -363,6 +367,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if load_game():
 			hud.flash(coop.loaded_text())
+			coop.flash("Loaded.")
 		elif FileAccess.file_exists(save_path):
 			hud.flash("The save cannot be read. Saving keeps a copy of it and of any backup, camp.ron.bak.")
 		else:
@@ -820,6 +825,14 @@ func _on_rested(sleep: int, guard: int, repair: int, who: Player = null) -> void
 		_report_rest(sim.rest(sleep, guard, repair, danger), who)
 
 
+## The other player in the game, standing or not, else null.
+func other_player(who: Player) -> Player:
+	for p: Player in players:
+		if p != who:
+			return p
+	return null
+
+
 ## The other player, if they are in the game and on their feet, else null.
 func _partner_of(who: Player) -> Player:
 	var actor := sim.partner_of(who.actor_id)
@@ -1027,11 +1040,18 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	# Placed before it enters the tree: a body that starts at the origin and then moves shoves
 	# or carries off a player standing there.
 	b.position = at
-	b.died.connect(func(): hud.flash("The bandit is down. %s takes what he carried." % Glyphs.label("interact", player.input)))
+	b.died.connect(_on_bandit_died.bind(b))
 	add_child(b)
 	bandits.append(b)
 	sound.follow_bandit(b)
 	return b
+
+
+## With two, only those close enough to have been in it are told, each with their own button.
+func _on_bandit_died(b: Bandit) -> void:
+	for p: Player in players:
+		if players.size() == 1 or _flat_distance(b.global_position, p) <= Hud.TARGET_RANGE:
+			_tell(p, "The bandit is down. %s takes what he carried." % Glyphs.label("interact", p.input))
 
 
 ## A blow that lands shuts whatever is open and gives back the controls.
