@@ -1,7 +1,7 @@
 use super::*;
 use crate::attacks::AttackId;
 use crate::inventory::ItemId;
-use crate::{ActorKind, Sim, save};
+use crate::{ActorId, ActorKind, Sim, save};
 
 const SAMPLE: &str = include_str!("../../../../godot/data/quests/cold_hearth.json");
 
@@ -741,4 +741,143 @@ fn the_error_for_a_very_broken_file_stays_short() {
         "a long cycle names its ends: {text}"
     );
     assert!(e.problems().len() <= 51);
+}
+
+const TOLL: &str = r#"{ "id": "toll", "title": "t", "start": "pay", "stages": [
+    { "id": "pay", "text": "t",
+      "objectives": [{ "id": "nod", "type": "flag", "flag": "paid", "text": "t" }],
+      "next": [{ "to": "done", "takes": { "firewood": 6 } }] },
+    { "id": "done", "text": "t", "outcome": "complete",
+      "rewards": { "items": { "stew": 2 } } }
+] }"#;
+
+/// Two players, each with the four firewood of a starting kit.
+fn two_at_the_toll() -> (Sim, ActorId, ActorId) {
+    let mut sim = Sim::default();
+    sim.load_quests(TOLL).unwrap();
+    let one = sim.spawn(ActorKind::Player);
+    sim.players[0].actor = one;
+    let two = sim.add_player("Elia");
+    sim.start_quest("toll").unwrap();
+    (sim, one, two)
+}
+
+fn wood(sim: &Sim, actor: ActorId) -> u32 {
+    sim.character(actor)
+        .unwrap()
+        .inventory
+        .count(ItemId::Firewood)
+}
+
+#[test]
+fn a_hand_in_takes_from_the_one_who_made_it_then_the_partner() {
+    for talker in [0, 1] {
+        let (mut sim, one, two) = two_at_the_toll();
+        let (me, other) = if talker == 0 { (one, two) } else { (two, one) };
+        assert!(sim.report_event_by(me, Event::SetFlag("paid", true)));
+        assert_eq!((wood(&sim, me), wood(&sim, other)), (0, 2));
+        let stew = |a| sim.character(a).unwrap().inventory.count(ItemId::Stew);
+        assert_eq!((stew(me), stew(other)), (2, 0));
+    }
+}
+
+#[test]
+fn a_partner_who_is_away_cannot_pay_and_leaves_quest_items_behind() {
+    let (mut sim, one, two) = two_at_the_toll();
+    let inventory = &mut sim.character_mut(two).unwrap().inventory;
+    assert!(inventory.add(ItemId::TallyBook, 1));
+    // Even from a pack left lying, which only its owner could pick up again.
+    let pack = inventory.pack.as_mut().unwrap();
+    pack.contents.add(ItemId::TallyBook, 1);
+    assert!(sim.drop_pack_for(two));
+    assert!(sim.remove_player(two));
+    sim.report_event_by(one, Event::SetFlag("paid", true));
+    sim.update_quests();
+    assert_eq!(sim.quest_views()[0].status, QuestStatus::Active);
+    let mut sim = save::from_str(&save::to_string(&sim).unwrap()).unwrap();
+    sim.load_quests(TOLL).unwrap();
+    sim.update_quests();
+    assert_eq!(sim.owned(ItemId::TallyBook), 2);
+    assert_eq!(sim.carried(ItemId::TallyBook), 2);
+    assert_eq!(sim.add_player("Elia"), two);
+    sim.update_quests();
+    let books = |a| sim.character(a).unwrap().inventory.count(ItemId::TallyBook);
+    assert_eq!((books(one), books(two)), (2, 0));
+}
+
+#[test]
+fn what_a_partner_who_is_away_carries_is_not_counted_or_taken() {
+    let (mut sim, one, two) = two_at_the_toll();
+    assert!(sim.remove_player(two));
+    assert_eq!(sim.carried(ItemId::Firewood), 4);
+    sim.report_event_by(one, Event::SetFlag("paid", true));
+    assert_eq!(sim.quest_views()[0].status, QuestStatus::Active);
+    assert_eq!((wood(&sim, one), wood(&sim, two)), (4, 4));
+    // Enough in hand now: it all comes from there, even if the absent one is named.
+    let inventory = &mut sim.character_mut(one).unwrap().inventory;
+    assert!(inventory.add(ItemId::Firewood, 2));
+    sim.report_event_by(two, Event::SetFlag("paid", true));
+    assert_eq!(sim.quest_views()[0].status, QuestStatus::Completed);
+    assert_eq!((wood(&sim, one), wood(&sim, two)), (0, 4));
+}
+
+#[test]
+fn starting_a_quest_gives_the_asker_first_claim() {
+    let (mut sim, one, two) = two_at_the_toll();
+    // Met before it is asked for, so the hand-in happens in the asking.
+    sim.load_quests(&TOLL.replace("\"toll\"", "\"again\""))
+        .unwrap();
+    sim.journal.flags.insert("paid".into());
+    sim.start_quest_by(two, "again").unwrap();
+    assert_eq!((wood(&sim, one), wood(&sim, two)), (2, 0));
+}
+
+#[test]
+fn a_second_players_guard_break_wins_them_the_reward() {
+    let mut sim = at_the_road();
+    let one = sim.spawn(ActorKind::Player);
+    sim.players[0].actor = one;
+    let two = sim.add_player("Elia");
+    let bandit = sim.spawn(ActorKind::Bandit);
+    sim.actor_mut(bandit).unwrap().vitals.take_damage(109.0);
+    sim.actor_mut(bandit).unwrap().guard.value = 0.0;
+    let rations = |sim: &Sim, a| sim.character(a).unwrap().inventory.count(ItemId::Ration);
+    let before = (rations(&sim, one), rations(&sim, two));
+    let defence = crate::combat::Defence {
+        held_s: 1.0,
+        rested_s: 9.0,
+    };
+    let hit = sim.strike(two, AttackId::PlayerSwing, bandit, Some(defence));
+    assert!(hit.unwrap().dead);
+    assert_eq!(stage(&sim), "cleared");
+    assert_eq!(
+        (rations(&sim, one), rations(&sim, two)),
+        (before.0, before.1 + 2)
+    );
+}
+
+#[test]
+fn a_reward_waits_rather_than_go_to_a_fallen_partner() {
+    let mut sim = at_the_road();
+    let one = sim.spawn(ActorKind::Player);
+    sim.players[0].actor = one;
+    let two = sim.add_player("Elia");
+    let rations = |sim: &Sim, a| sim.character(a).unwrap().inventory.count(ItemId::Ration);
+    while sim
+        .character_mut(one)
+        .unwrap()
+        .inventory
+        .add(ItemId::Herbs, 1)
+    {}
+    let before = (rations(&sim, one), rations(&sim, two));
+    sim.apply_hit(two, 1000.0, 0.0).unwrap();
+    sim.report_event_by(one, Event::Kill("bandit", 1));
+    assert_eq!(stage(&sim), "cleared");
+    assert_eq!((rations(&sim, one), rations(&sim, two)), before);
+    // Robbed of nothing they were never given, and up again with room.
+    assert!(sim.defeat_for(two));
+    sim.update_quests();
+    // The pouch was emptied and the pack dropped: these two are the reward.
+    assert_eq!(rations(&sim, two), 2);
+    assert!(sim.journal.owed.is_empty());
 }

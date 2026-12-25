@@ -9,6 +9,7 @@ use crate::combat::{Defence, Guard, PARRY_IMPACT, Reaction, Stability};
 use crate::food::{Effect, WARMED_C};
 use crate::inventory::{Container, ItemId, LootBag, PICKUP_RANGE, distance};
 use crate::modifiers::{self, Modifiers};
+use crate::party::RestOffer;
 use crate::quest::{Event, Journal, QuestBook, QuestError};
 use crate::rest::Shelter;
 use crate::rng::Rng;
@@ -105,6 +106,8 @@ pub struct Sim {
     pub quest_book: QuestBook,
     /// What did not fit between saved progress and the loaded quests; not saved.
     pub quest_warnings: Vec<String>,
+    /// A rest waiting on the other player's word; not saved.
+    pub(crate) rest_offer: Option<RestOffer>,
     pub(crate) rng: Rng,
     pub(crate) next_id: ActorId,
     pub(crate) combat_time: f64,
@@ -123,6 +126,7 @@ impl Default for Sim {
             journal: Journal::default(),
             quest_book: QuestBook::default(),
             quest_warnings: Vec::new(),
+            rest_offer: None,
             rng: Rng::default(),
             next_id: 1,
             combat_time: 0.0,
@@ -293,6 +297,17 @@ impl Sim {
     }
 
     pub fn apply_hit(&mut self, id: ActorId, damage: f32, impact: f32) -> Option<HitOutcome> {
+        self.apply_hit_by(self.players[0].actor, id, damage, impact)
+    }
+
+    /// `attacker` gets the first claim on what a kill wins for a quest.
+    fn apply_hit_by(
+        &mut self,
+        attacker: ActorId,
+        id: ActorId,
+        damage: f32,
+        impact: f32,
+    ) -> Option<HitOutcome> {
         let now = self.combat_time;
         let actor = self.actors.get_mut(&id)?;
         if !actor.vitals.alive() {
@@ -304,7 +319,7 @@ impl Sim {
         let dead = !actor.vitals.alive();
         if dead {
             self.drop_loot(id);
-            self.count_kill(id);
+            self.count_kill(id, attacker);
         }
         Some(HitOutcome { reaction, dead })
     }
@@ -392,13 +407,13 @@ impl Sim {
     }
 
     /// Every death in the sim counts toward kill objectives, so scenes must not report it again.
-    fn count_kill(&mut self, id: ActorId) {
+    fn count_kill(&mut self, id: ActorId, by: ActorId) {
         let name = match self.actor(id).map(|a| a.kind) {
             Some(ActorKind::Bandit) => "bandit",
             Some(ActorKind::Dummy) => "dummy",
             Some(ActorKind::Player) | None => return,
         };
-        self.report_event(Event::Kill(name, 1));
+        self.report_event_by(by, Event::Kill(name, 1));
     }
 
     pub fn load_quests(&mut self, json: &str) -> Result<(), QuestError> {
@@ -432,7 +447,7 @@ impl Sim {
             *blade = (*blade - 1.0).max(0.0);
         }
         let Some(defence) = defence else {
-            return self.apply_hit(target, damage, def.impact);
+            return self.apply_hit_by(attacker, target, damage, def.impact);
         };
         let reaction = if target_kind == ActorKind::Player && defence.parries() {
             match self.apply_hit(attacker, 0.0, PARRY_IMPACT)?.reaction {
@@ -451,7 +466,7 @@ impl Sim {
         // A broken guard hurts without going through `apply_hit`; a parry's attacker takes none.
         if dead && reaction == Reaction::GuardBreak {
             self.drop_loot(target);
-            self.count_kill(target);
+            self.count_kill(target, attacker);
         }
         Some(HitOutcome { reaction, dead })
     }
@@ -488,11 +503,13 @@ impl Sim {
     }
 
     /// Every one of an item the party still has a claim on: carried, in a dropped pack, or
-    /// lying in a bag. A partner's counts, as they can put it down for the other.
+    /// lying in a bag. A partner's counts, as they can put it down for the other, but not while
+    /// they are away.
     pub fn owned(&self, id: ItemId) -> u32 {
         let carried: u32 = self
             .players
             .iter()
+            .filter(|c| c.joined)
             .map(|c| {
                 let pack = c.inventory.pack.as_ref();
                 c.inventory.pouch.count(id) + pack.map_or(0, |p| p.contents.count(id))
@@ -575,6 +592,7 @@ impl Sim {
             }
         }
         let c = &mut self.players[i];
+        c.downed = None;
         c.inventory.rob_pouch();
         c.inventory.drop_pack(at);
         c.warmth = c.warmth.max(DEFEAT_WARMTH);
@@ -649,6 +667,7 @@ impl Sim {
             .map(|c| (c.actor, self.modifiers_of(c).stamina_regen))
             .collect();
         self.pass_time(whole as u64);
+        self.bleed(dt as f32);
         for (id, a) in &mut self.actors {
             let mult = if a.kind == ActorKind::Player {
                 regen.get(id).copied().unwrap_or(p1_regen)

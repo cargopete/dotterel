@@ -127,12 +127,16 @@ func _physics_process(delta: float) -> void:
 	var swing_started := target.swinging() and not _saw_swing
 	_saw_swing = target.swinging()
 	var clear := target.wall_between(global_position, target.global_position).is_empty()
+	# A downed player is let be. `targets` can still name one when there is nobody else.
+	var spared := sim.is_downed(target.actor_id)
+	if spared and state in [State.CHASE, State.GUARD, State.WINDUP, State.RECOVER]:
+		_enter(State.IDLE)
 
 	match state:
 		State.IDLE:
 			_patrol()
 			# Coming on needs sight of the player; a hit brings him on without it (`on_struck`).
-			if dist < AGGRO_RANGE and clear:
+			if dist < AGGRO_RANGE and clear and not spared:
 				_enter(State.CHASE)
 		State.CHASE:
 			if _health_fraction() < FLEE_BELOW:

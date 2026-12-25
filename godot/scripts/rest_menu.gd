@@ -133,8 +133,9 @@ func _refresh() -> void:
 
 func _on_rest() -> void:
 	hide()
-	rested.emit(_hours("sleep"), _hours("guard"), _hours("repair"))
+	# The controls come back first: a shared rest takes them again while the other is asked.
 	closed.emit()
+	rested.emit(_hours("sleep"), _hours("guard"), _hours("repair"))
 
 
 func _on_roll_up() -> void:

@@ -490,9 +490,12 @@ func _check_rest() -> void:
 		menu._sliders["guard"].value = 1
 		hour = _sim.hour_of_day()
 		await _tap(slot, JOY_BUTTON_A)
-		_check(not menu.visible and fposmod(_sim.hour_of_day() - hour, 24.0) > 0.9, "Cross on a slider rests")
+		_check(not menu.visible and absf(_sim.hour_of_day() - hour) < 0.2, "Cross on a slider asks the other first")
+		await _frames(40)
+		await _tap(1 - slot, JOY_BUTTON_A)
+		_check(fposmod(_sim.hour_of_day() - hour, 24.0) > 0.9 and who.controls_enabled and other.controls_enabled, "and their Cross rests")
 		await _frames(5)
-		_check(who.is_on_floor(), "without a jump")
+		_check(who.is_on_floor() and other.is_on_floor(), "without a jump")
 		for bandit: Bandit in _main.bandits.duplicate():
 			if bandit.get_meta("ambush", false):
 				_sim.set_position(bandit.actor_id, Vector3(200, 0, 200))

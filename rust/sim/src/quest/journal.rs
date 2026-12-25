@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::def::{Condition, Mode, Objective, ObjectiveKind, Outcome, Quest, Stage, Transition};
-use crate::Sim;
-use crate::inventory::{Inventory, ItemId};
+use crate::inventory::ItemId;
+use crate::{ActorId, Sim};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QuestStatus {
@@ -133,21 +133,12 @@ fn only_fails(quest: &Quest, stage: &Stage, objective: &str) -> bool {
     outcomes.peek().is_some() && outcomes.all(|o| o == Some(Outcome::Fail))
 }
 
-fn have(o: &Objective, p: &Progress, flags: &BTreeSet<String>, inv: &Inventory) -> u32 {
-    let n = match &o.kind {
-        ObjectiveKind::Collect { item, .. } => ItemId::parse(item).map_or(0, |i| inv.count(i)),
-        ObjectiveKind::Flag { flag } => u32::from(flags.contains(flag)),
-        _ => p.counts.get(&o.id).copied().unwrap_or(0),
-    };
-    n.min(o.kind.needed())
-}
-
 impl Sim {
     fn holds(&self, c: &Condition, stage: Option<(&Stage, &Progress)>) -> bool {
         match c {
             Condition::Flag { flag, value } => self.journal.flags.contains(flag) == *value,
             Condition::Item { item, count } => {
-                ItemId::parse(item).is_some_and(|i| self.inventory.count(i) >= *count)
+                ItemId::parse(item).is_some_and(|i| self.carried(i) >= *count)
             }
             Condition::Done { objective } => stage.is_some_and(|(s, p)| {
                 s.objectives
@@ -157,11 +148,27 @@ impl Sim {
         }
     }
 
+    fn have(&self, o: &Objective, p: &Progress) -> u32 {
+        let n = match &o.kind {
+            ObjectiveKind::Collect { item, .. } => {
+                ItemId::parse(item).map_or(0, |i| self.carried(i))
+            }
+            ObjectiveKind::Flag { flag } => u32::from(self.journal.flags.contains(flag)),
+            _ => p.counts.get(&o.id).copied().unwrap_or(0),
+        };
+        n.min(o.kind.needed())
+    }
+
     fn met(&self, o: &Objective, p: &Progress) -> bool {
-        have(o, p, &self.journal.flags, &self.inventory) >= o.kind.needed()
+        self.have(o, p) >= o.kind.needed()
     }
 
     pub fn start_quest(&mut self, id: &str) -> Result<(), StartError> {
+        self.start_quest_by(self.players[0].actor, id)
+    }
+
+    /// `start_quest`, asked for by one player; see `update_quests_by`.
+    pub fn start_quest_by(&mut self, actor: ActorId, id: &str) -> Result<(), StartError> {
         let quest = self
             .quest_book
             .get(id)
@@ -176,13 +183,18 @@ impl Sim {
         // Keep following what was followed: a quest with an earlier id must not take over.
         self.journal.tracked = self.tracked_quest();
         self.enter_stage(id, &start);
-        self.update_quests();
+        self.update_quests_by(actor);
         Ok(())
     }
 
     /// True if a flag changed or an active objective moved. Events only count toward the stage a
     /// quest is in when they happen.
     pub fn report_event(&mut self, event: Event) -> bool {
+        self.report_event_by(self.players[0].actor, event)
+    }
+
+    /// `report_event`, for something one player did; see `update_quests_by`.
+    pub fn report_event_by(&mut self, actor: ActorId, event: Event) -> bool {
         let mut changed = false;
         if let Event::SetFlag(flag, on) = event {
             changed = if on {
@@ -216,7 +228,7 @@ impl Sim {
                 changed = true;
             }
         }
-        self.update_quests();
+        self.update_quests_by(actor);
         changed
     }
 
@@ -224,7 +236,7 @@ impl Sim {
     fn can_pay(&self, t: &Transition) -> bool {
         t.takes
             .iter()
-            .all(|(item, n)| ItemId::parse(item).is_some_and(|i| self.inventory.count(i) >= *n))
+            .all(|(item, n)| ItemId::parse(item).is_some_and(|i| self.carried(i) >= *n))
     }
 
     /// A talk is a hand-in when the stage wants items, so one made without them is not
@@ -360,10 +372,62 @@ impl Sim {
         }
     }
 
+    /// Takes from `actor`'s pockets and pack first, then from the rest of the party's.
+    fn pay(&mut self, actor: ActorId, item: ItemId, mut n: u32) {
+        for i in self.party_from(actor) {
+            let inventory = &mut self.players[i].inventory;
+            let part = inventory.count(item).min(n);
+            if inventory.take(item, part) {
+                n -= part;
+            }
+        }
+    }
+
+    /// A quest item does not leave with a partner: it is owed to those who are still in.
+    fn keep_quest_items(&mut self) {
+        for c in self.players.iter_mut().filter(|c| !c.joined) {
+            for (item, n) in c.inventory.surrender_quest_items() {
+                let owed = self.journal.owed.entry(item).or_default();
+                *owed = owed.saturating_add(n);
+            }
+        }
+    }
+
+    /// Hands over what is owed, to `actor` while they have room and then to whoever else has. A
+    /// fallen player is passed over, as their defeat would rob them of it.
+    fn hand_over(&mut self, actor: ActorId) {
+        let standing: Vec<usize> = self.standing().collect();
+        let mut order = self.party_from(actor);
+        order.retain(|i| standing.contains(i));
+        if order.is_empty() {
+            order.push(0);
+        }
+        // Perishables are dated on handover, not from the start of the world.
+        let made = self.clock.seconds;
+        let players = &mut self.players;
+        self.journal.owed.retain(|item, n| {
+            while *n > 0
+                && order
+                    .iter()
+                    .any(|&i| players[i].inventory.add_at(*item, 1, made))
+            {
+                *n -= 1;
+            }
+            *n > 0
+        });
+    }
+
     /// Advances every quest as far as it will go and hands over owed items. Runs each tick, which
     /// is how inventory changes reach collect objectives. Ends because stages form a DAG.
     pub fn update_quests(&mut self) {
+        self.update_quests_by(self.players[0].actor);
+    }
+
+    /// `actor` is whoever brought this about: the one talking, searching or striking. Hand-ins
+    /// come out of their pack before a partner's, and rewards go to them while they have room.
+    fn update_quests_by(&mut self, actor: ActorId) {
         self.reconcile_quests();
+        self.keep_quest_items();
         loop {
             let step = self
                 .journal
@@ -373,20 +437,12 @@ impl Sim {
             let Some((quest, step)) = step else { break };
             for (item, n) in &step.takes {
                 if let Some(item) = ItemId::parse(item) {
-                    self.inventory.take(item, *n);
+                    self.pay(actor, item, *n);
                 }
             }
             self.enter_stage(&quest, &step.to);
         }
-        // Perishables are dated on handover, not from the start of the world.
-        let made = self.clock.seconds;
-        let inventory = &mut self.players[0].inventory;
-        self.journal.owed.retain(|item, n| {
-            while *n > 0 && inventory.add_at(*item, 1, made) {
-                *n -= 1;
-            }
-            *n > 0
-        });
+        self.hand_over(actor);
     }
 
     pub fn active_objectives(&self) -> Vec<ObjectiveView> {
@@ -410,7 +466,7 @@ impl Sim {
                 text: o.text.clone(),
                 kind: o.kind.name(),
                 target: o.kind.target().into(),
-                have: have(o, p, &self.journal.flags, &self.inventory),
+                have: self.have(o, p),
                 need: o.kind.needed(),
                 any: stage.mode == Mode::Any,
                 fails: only_fails(quest, stage, &o.id),

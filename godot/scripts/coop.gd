@@ -31,6 +31,8 @@ var _pack: Node3D
 var _bedroll: Node3D
 ## True while P1 and P2 overlap at a spawn and must not push each other.
 var _overlapping := false
+## Those lying downed, whose panels have been shut and fall played.
+var _down := {}
 
 ## P2's own, while they are in.
 var hud: Hud
@@ -39,6 +41,7 @@ var journal_panel: JournalPanel
 var cook_menu: CookMenu
 var rest_menu: RestMenu
 var dialogue_panel: DialoguePanel
+var rest_ask: RestAsk
 ## The pad bindings of Godot's `ui_*` actions, each with the pad it answered to begin with.
 var _ui_pads := {}
 
@@ -49,6 +52,72 @@ func _ready() -> void:
 	_bedroll = main._bed_mesh(Color(0.16, 0.36, 0.4), 0.1)
 	_bedroll.hide()
 	main.add_child(_bedroll)
+
+
+## Whether `who`, at no health, lies waiting for their partner rather than being defeated.
+func go_down(who: Player) -> bool:
+	var actor := who.actor_id
+	if main.sim.is_alive(actor) or not (main.sim.go_down(actor) or main.sim.is_downed(actor)):
+		_down.erase(who)
+		return false
+	if not _down.has(who):
+		_down[who] = true
+		if who == main.player:
+			main._close_panels()
+		else:
+			_close_panels()
+			main.close_talk(who)
+		who.fall()
+	return true
+
+
+## The downed partner `who` could get up from where they stand, or null.
+func downed_beside(who: Player) -> Player:
+	for p: Player in [main.player, second]:
+		if p and p != who and main.sim.can_revive(who.actor_id, p.actor_id):
+			return p
+	return null
+
+
+## Holding the interact button beside a downed partner gets them up.
+func _revive(delta: float) -> void:
+	for fallen: Player in [main.player, second]:
+		if not main.sim.is_downed(fallen.actor_id):
+			continue
+		var by: Player = second if fallen == main.player else main.player
+		var holding: bool = by.controls_enabled and not by.dodging() and by.input.pressed("interact")
+		if main.sim.hold_revive(by.actor_id, fallen.actor_id, holding, delta):
+			_down.erase(fallen)
+			fallen.recover()
+			var saved: String = main.sim.player_name(fallen.actor_id)
+			main.hud.flash("%s is back up." % saved)
+			flash("%s is back up." % saved)
+
+
+## What the half of `who` says while either of them is down, "" otherwise.
+func down_text(who: Player) -> String:
+	if not second:
+		return ""
+	for p: Player in [main.player, second]:
+		var left: float = main.sim.bleed_left(p.actor_id)
+		if left <= 0.0:
+			continue
+		var other: Player = second if p == main.player else main.player
+		var held: float = main.sim.revive_progress(p.actor_id)
+		var mine := p == who
+		var first := "%s down   %d s" % ["You are" if mine else "%s is" % main.sim.player_name(p.actor_id), ceili(left)]
+		var then: String
+		# Whichever of the two is down, nobody can revive without P2's pad.
+		if _lost:
+			then = "Waiting for %s's controller" % NAME
+		elif held > 0.0:
+			then = "Getting up %d%%" % (held * 100.0) if mine else "Reviving %d%%" % (held * 100.0)
+		elif not mine:
+			then = "Hold %s beside them to revive" % Glyphs.label("interact", who.input)
+		else:
+			then = "%s can revive you" % main.sim.player_name(other.actor_id)
+		return first + "\n" + then
+	return ""
 
 
 ## Those a bandit may go for. P1 if nobody is standing, so there is always someone.
@@ -86,7 +155,7 @@ func join(device: int) -> void:
 		return
 	var actor: int = main.sim.add_player(NAME)
 	# Saved dead: they pay for it now, with the pack left where they fell.
-	var fallen: bool = not main.sim.is_alive(actor)
+	var fallen: bool = not main.sim.is_alive(actor) and not main.sim.is_downed(actor)
 	if fallen:
 		main.sim.defeat_for(actor)
 	var input := PlayerInput.new(1, PlayerInput.JOYPAD)
@@ -102,6 +171,7 @@ func join(device: int) -> void:
 	# Placed before it enters the tree: a body that starts at the origin and then moves shoves
 	# or carries off a player standing there.
 	second.position = spot
+	second.on_far_bank = main._is_far_bank(spot)
 	main.add_child(second)
 	keep_apart()
 	main.sound.follow_partner(second)
@@ -119,6 +189,9 @@ func join(device: int) -> void:
 	_lost = false
 	_defeat_handled = false
 	_fallen_t = 0.0
+	_down.erase(second)
+	main.hud.down_line = down_text.bind(main.player)
+	hud.down_line = down_text.bind(second)
 	main.hud.flash("%s joins." % main.sim.player_name(actor))
 	if fallen:
 		flash("You come to. Your pouch is empty and your pack lies where you fell.")
@@ -133,6 +206,9 @@ func leave() -> void:
 	if not _lost:
 		main.sim.set_position(second.actor_id, second.global_position)
 		main.sim.remove_player(second.actor_id)
+	else:
+		# No longer expected back, so a downed P1 is not kept waiting.
+		main.sim.remove_player(second.actor_id)
 	var name_: String = main.sim.player_name(second.actor_id)
 	main.router.remove_source(second.input)
 	main.players.erase(second)
@@ -146,7 +222,7 @@ func leave() -> void:
 	_leaving.append(second)
 	second = null
 	_lost = false
-	for node: Node in [hud, inventory_panel, journal_panel, cook_menu, rest_menu, dialogue_panel]:
+	for node: Node in [hud, inventory_panel, journal_panel, cook_menu, rest_menu, rest_ask, dialogue_panel]:
 		node.queue_free()
 	hud = null
 	inventory_panel = null
@@ -154,6 +230,7 @@ func leave() -> void:
 	cook_menu = null
 	rest_menu = null
 	dialogue_panel = null
+	rest_ask = null
 	main.hud.notice_slot = -1
 	main.hud.flash("%s leaves." % name_)
 
@@ -229,6 +306,8 @@ func write_position() -> void:
 ## The sim is new after a load. A P2 in play comes back as saved; if the save has none, they start
 ## afresh beside P1.
 func after_load() -> void:
+	# The load has stood everyone up; whoever it has down is laid down again.
+	_down.clear()
 	if not second:
 		return
 	_close_panels()
@@ -239,12 +318,16 @@ func after_load() -> void:
 	second.recover()
 	second.global_position = main.open_spot(main.sim.position(actor)) if saved else spawn_spot()
 	main.sim.set_position(actor, second.global_position)
+	second.on_far_bank = main._is_far_bank(second.global_position)
 	keep_apart()
 	_defeat_handled = false
-	if not main.sim.is_alive(actor):
+	_fallen_t = 0.0
+	if not main.sim.is_alive(actor) and not main.sim.is_downed(actor):
 		_on_defeated()
 	if _lost:
-		main.sim.remove_player(actor)
+		# Lay them down here: `_physics_process` leaves them alone until the pad is back.
+		go_down(second)
+		main.sim.lose_player(actor)
 
 
 func loaded_text() -> String:
@@ -269,18 +352,21 @@ func _on_defeated() -> void:
 	var wake: Vector3 = main.wake_spot(fires[0], second) if fires.size() > 0 else spawn_spot()
 	second.recover()
 	second.global_position = wake
+	second.on_far_bank = main._is_far_bank(wake)
 	main.sim.set_position(second.actor_id, wake)
 	keep_apart()
 	var when := " six hours later" if main.sim.clock_text() != before else ""
 	flash("You come to%s. Your pouch is empty and your pack lies where you fell." % when)
 
 
+## As for P1: a blow that lands shuts whatever is open and gives back the controls.
 func _on_hurt(result: String) -> void:
 	if result != "dodged" and result != "block" and not result.begins_with("parry"):
 		main.close_talk(second)
 		inventory_panel.close()
 		cook_menu.close()
 		rest_menu.close()
+		rest_ask.close()
 
 
 func _physics_process(delta: float) -> void:
@@ -292,12 +378,16 @@ func _physics_process(delta: float) -> void:
 	if wait_for_pad(delta):
 		return
 	main.sim.set_position(second.actor_id, second.global_position)
+	_revive(delta)
 	if main.sim.is_alive(second.actor_id):
 		_defeat_handled = false
 		_fallen_t = 0.0
+	elif go_down(second):
+		_fallen_t = delta
 	elif not _defeat_handled:
 		# As for P1: they watch themselves fall before waking, whatever killed them.
 		if _fallen_t == 0.0:
+			# Cold and hunger kill without a blow: a panel left open would let the fallen eat.
 			_close_panels()
 			main.close_talk(second)
 		second.fall()
@@ -332,7 +422,7 @@ func _go_still() -> void:
 	second.controls_enabled = false
 	second.safe = true
 	main.sim.set_position(second.actor_id, second.global_position)
-	main.sim.remove_player(second.actor_id)
+	main.sim.lose_player(second.actor_id)
 
 
 func _come_back() -> void:
@@ -367,7 +457,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _close_panels() -> void:
 	if inventory_panel:
-		for panel: CanvasLayer in [inventory_panel, journal_panel, cook_menu, rest_menu]:
+		for panel: CanvasLayer in [inventory_panel, journal_panel, cook_menu, rest_menu, rest_ask]:
 			panel.close()
 		main.close_talk(second)
 
@@ -410,6 +500,8 @@ func _make_ui() -> void:
 	add_child(cook_menu)
 	rest_menu = main.make_rest(second, hud)
 	add_child(rest_menu)
+	rest_ask = main.make_rest_ask(second, hud)
+	add_child(rest_ask)
 	dialogue_panel = main.make_dialogue(second)
 	add_child(dialogue_panel)
 

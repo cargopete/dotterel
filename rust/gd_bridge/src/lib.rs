@@ -4,8 +4,9 @@ use sim::combat::{Defence, GUARD_MAX};
 use sim::food::Eaten;
 use sim::food::recipes;
 use sim::inventory::{ItemId, POUCH_CAPACITY, item};
+use sim::party::GiveError;
 use sim::quest::Event;
-use sim::rest::{INN_BED, Interrupt, RestPlan};
+use sim::rest::{INN_BED, Interrupt, RestOutcome, RestPlan};
 use sim::temperature::WARMTH_MAX;
 use sim::{ActorId, ActorKind, HitOutcome, PlayerCharacter, Sim};
 
@@ -53,6 +54,16 @@ impl INode for SimWorld {
 
 fn id(raw: i64) -> ActorId {
     ActorId::try_from(raw).unwrap_or(0)
+}
+
+fn rest_result(o: RestOutcome) -> PackedInt32Array {
+    let stopped = match o.interrupted {
+        None => 0,
+        Some(Interrupt::Ambush) => 1,
+        Some(Interrupt::Enemy) => 2,
+        Some(Interrupt::Cold) => 3,
+    };
+    [o.hours as i32, stopped].into_iter().collect()
 }
 
 fn v3(p: [f32; 3]) -> Vector3 {
@@ -638,14 +649,59 @@ impl SimWorld {
     /// [hours rested, what stopped it: 0 nothing, 1 an ambush, 2 an enemy close by, 3 the cold]
     #[func]
     fn rest(&mut self, sleep: i64, guard: i64, repair: i64, danger: f64) -> PackedInt32Array {
-        let o = self.sim.rest(plan(sleep, guard, repair), danger);
-        let stopped = match o.interrupted {
-            None => 0,
-            Some(Interrupt::Ambush) => 1,
-            Some(Interrupt::Enemy) => 2,
-            Some(Interrupt::Cold) => 3,
+        rest_result(self.sim.rest(plan(sleep, guard, repair), danger))
+    }
+
+    /// The other player, if both are in the game and on their feet, else 0.
+    #[func]
+    fn partner_of(&self, player: i64) -> i64 {
+        self.sim.partner_of(id(player)).map_or(0, i64::from)
+    }
+
+    /// How many went to the partner; 0 if they have no room, -1 if they are too far off, -2 if
+    /// there is nobody to give to or nothing there to give.
+    #[func]
+    fn give(&mut self, from: i64, to: i64, from_pack: bool, item: GString, count: i64) -> i64 {
+        let (Some(item), Ok(count)) = (item_id(&item), u32::try_from(count)) else {
+            return -2;
         };
-        [o.hours as i32, stopped].into_iter().collect()
+        match self.sim.give(id(from), id(to), from_pack, item, count) {
+            Ok(moved) => moved.into(),
+            Err(GiveError::NoRoom) => 0,
+            Err(GiveError::TooFar) => -1,
+            Err(GiveError::NoPartner | GiveError::NotHeld) => -2,
+        }
+    }
+
+    #[func]
+    fn propose_rest(
+        &mut self,
+        player: i64,
+        sleep: i64,
+        guard: i64,
+        repair: i64,
+        danger: f64,
+    ) -> bool {
+        self.sim
+            .propose_rest(id(player), plan(sleep, guard, repair), danger)
+    }
+
+    #[func]
+    fn rest_offer_holds(&self) -> bool {
+        self.sim.rest_offer_holds()
+    }
+
+    /// As `rest`, once the asked player agrees; empty if nothing was rested.
+    #[func]
+    fn accept_rest(&mut self, player: i64) -> PackedInt32Array {
+        self.sim
+            .accept_rest(id(player))
+            .map_or_else(PackedInt32Array::new, rest_result)
+    }
+
+    #[func]
+    fn decline_rest(&mut self, player: i64) -> bool {
+        self.sim.decline_rest(id(player))
     }
 
     #[func]
@@ -714,6 +770,52 @@ impl SimWorld {
     #[func]
     fn defeat_for(&mut self, player: i64) -> bool {
         self.sim.defeat_for(id(player))
+    }
+
+    /// Knocks a player at no health down, if a partner is standing to get them up.
+    #[func]
+    fn go_down(&mut self, player: i64) -> bool {
+        self.sim.go_down(id(player))
+    }
+
+    #[func]
+    fn is_downed(&self, player: i64) -> bool {
+        self.sim.is_downed(id(player))
+    }
+
+    /// Seconds before a downed player is defeated, 0 if not downed.
+    #[func]
+    fn bleed_left(&self, player: i64) -> f64 {
+        self.sim.bleed_left(id(player)).into()
+    }
+
+    /// Runs the bleed-out on by `seconds`, for tests; `process` does this as time passes.
+    #[func]
+    fn bleed(&mut self, seconds: f64) {
+        self.sim.bleed(seconds as f32);
+    }
+
+    #[func]
+    fn can_revive(&self, by: i64, fallen: i64) -> bool {
+        self.sim.can_revive(id(by), id(fallen))
+    }
+
+    /// One step of `by` holding, or not, the revive button. True as `fallen` gets up.
+    #[func]
+    fn hold_revive(&mut self, by: i64, fallen: i64, holding: bool, dt: f64) -> bool {
+        self.sim.hold_revive(id(by), id(fallen), holding, dt as f32)
+    }
+
+    /// How far a revive has got, 0 to 1.
+    #[func]
+    fn revive_progress(&self, fallen: i64) -> f64 {
+        self.sim.revive_progress(id(fallen)).into()
+    }
+
+    /// A partner whose controller was lost: out of play, and expected back.
+    #[func]
+    fn lose_player(&mut self, player: i64) -> bool {
+        self.sim.lose_player(id(player))
     }
 
     #[func]
@@ -854,6 +956,41 @@ impl SimWorld {
     #[func]
     fn start_quest(&mut self, quest: GString) -> bool {
         self.sim.start_quest(&quest.to_string()).is_ok()
+    }
+
+    /// `start_quest` for the player who asked, who has first claim on what it pays.
+    #[func]
+    fn start_quest_for(&mut self, player: i64, quest: GString) -> bool {
+        self.sim
+            .start_quest_by(id(player), &quest.to_string())
+            .is_ok()
+    }
+
+    /// `report_event` for something one player did: hand-ins come out of their pack before the
+    /// partner's, and rewards go to them while they have room.
+    #[func]
+    fn report_event_for(
+        &mut self,
+        player: i64,
+        kind: GString,
+        target: GString,
+        count: i64,
+    ) -> bool {
+        let count = u32::try_from(count).unwrap_or(0);
+        let (name, target) = (kind.to_string(), target.to_string());
+        match Event::parse(&name, &target, count) {
+            Some(e) => self.sim.report_event_by(id(player), e),
+            None => {
+                godot_error!("unknown quest event {kind}");
+                false
+            }
+        }
+    }
+
+    /// How many of an item those in the game carry between them.
+    #[func]
+    fn carried(&self, item: GString) -> i64 {
+        item_id(&item).map_or(0, |i| self.sim.carried(i).into())
     }
 
     /// `kind` is "talk", "kill", "reach" or "flag" (`count` 0 clears a flag). Deaths through

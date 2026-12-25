@@ -13,6 +13,8 @@ var input := PlayerInput.new()
 var screen: SplitScreen
 var focus: PadFocus
 var speaker: Villager
+## The actor of whoever is talking.
+var actor := 0
 ## The dialogue node on show.
 var node := ""
 
@@ -113,7 +115,7 @@ func _wrap() -> void:
 
 
 func _choose(choice: Dictionary) -> void:
-	var next := speaker.dialogue.choose(sim, choice)
+	var next := speaker.dialogue.choose(sim, choice, actor)
 	if next == "":
 		close()
 	else:

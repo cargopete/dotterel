@@ -28,6 +28,8 @@ var notice_slot := -1
 var bandits: Callable
 ## Returns what E would do now, or "".
 var prompt: Callable
+## The downed timer's lines, "" while nobody is down. Unset in a solo game.
+var down_line: Callable
 
 var _prompt: Label
 var _root: HalfRoot
@@ -46,6 +48,7 @@ var _fatigue_label: Label
 var _tracker: Label
 var _help: Label
 var _notice: Label
+var _down: Label
 var _message: Label
 var _message_t := 0.0
 var _target_box: VBoxContainer
@@ -148,6 +151,13 @@ func _ready() -> void:
 	_help = _make_label(foot, 16)
 	_help.text = HELP
 
+	_down = _make_label(_root, 28)
+	_down.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_down.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_down.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# Above the middle, clear of the bodies on the ground.
+	_down.offset_bottom = -260.0
+	_down.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_notice = _make_label(_root, 30)
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -186,6 +196,10 @@ func message_text() -> String:
 
 func notice_text() -> String:
 	return _notice.text
+
+
+func down_text() -> String:
+	return _down.text
 
 
 ## Clears the key help and the message out from under a panel, without forgetting whether F1 hid
@@ -313,8 +327,10 @@ func _process(delta: float) -> void:
 	_notice.text = router.notice(notice_slot) if router else ""
 	# The pause menu says it in the middle of the screen.
 	_notice.visible = not get_tree().paused
+	_down.visible = _notice.visible
 	if get_tree().paused:
 		return
+	_down.text = down_line.call() if down_line.is_valid() else ""
 	_update_food()
 	_update_tracker()
 	_prompt.text = prompt.call()

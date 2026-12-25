@@ -62,6 +62,7 @@ var coop: Coop
 var dummy: Dummy
 var hud: Hud
 var rest_menu: RestMenu
+var rest_ask: RestAsk
 var inventory_panel: InventoryPanel
 var cook_menu: CookMenu
 var dialogue_panel: DialoguePanel
@@ -85,7 +86,6 @@ var _bedroll_node: Node3D
 var _bag_nodes := {}
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
-var _on_far_bank := false
 var day_night: DayNight
 ## How long you watch yourself fall before waking; 0 wakes at once, and the death clip is not seen.
 const DEFEAT_S := 1.5
@@ -175,6 +175,8 @@ func _ready() -> void:
 
 	rest_menu = make_rest(player, hud)
 	add_child(rest_menu)
+	rest_ask = make_rest_ask(player, hud)
+	add_child(rest_ask)
 
 	inventory_panel = make_inventory(player, hud)
 	inventory_panel.bedroll_requested.connect(_on_bedroll_used.bind(player))
@@ -219,6 +221,8 @@ func make_inventory(who: Player, own: Hud) -> InventoryPanel:
 	panel.used.connect(_flash_eaten.bind(who))
 	panel.thrown.connect(func(item): own.flash("You drop the %s." % item))
 	panel.pack_drop_requested.connect(_on_panel_pack_drop.bind(who, panel))
+	panel.partner = _partner_of.bind(who)
+	panel.give_requested.connect(_on_give.bind(who, panel))
 	return panel
 
 
@@ -263,6 +267,16 @@ func make_rest(who: Player, own: Hud) -> RestMenu:
 	return menu
 
 
+func make_rest_ask(who: Player, own: Hud) -> RestAsk:
+	var ask := RestAsk.new()
+	ask.input = who.input
+	ask.screen = split_screen
+	ask.agreed.connect(_on_rest_agreed.bind(who))
+	ask.closed.connect(_on_ask_closed.bind(who))
+	own.menus.append(ask)
+	return ask
+
+
 func make_dialogue(who: Player) -> DialoguePanel:
 	var panel := DialoguePanel.new()
 	panel.sim = sim
@@ -297,22 +311,33 @@ func _physics_process(delta: float) -> void:
 	_report_camp()
 	_report_empty_road()
 	_restock_wood()
+	# An enemy coming close ends the question; a fall, a blow or a lost pad shuts it elsewhere.
+	if rest_ask.visible and not sim.rest_offer_holds():
+		_end_rest_asks("You cannot rest with enemies about." if sim.enemy_near() else "No rest after all.")
 	if sim.is_alive(player.actor_id):
 		_defeat_handled = false
 		_fallen_t = 0.0
+	elif coop.go_down(player):
+		# Not zero: they are already on the ground, so running out of time does not fell them twice.
+		_fallen_t = delta
 	elif not _defeat_handled:
 		# Cold and hunger kill without a blow, so no hit has dropped him yet.
 		if _fallen_t == 0.0:
-			# A panel left open would let the fallen eat or throw things away.
-			inventory_panel.close()
-			close_talk(player)
-			journal_panel.close()
-			cook_menu.close()
-			rest_menu.close()
-		player.fall()
+			_close_panels()
+			player.fall()
 		_fallen_t += delta
 		if _fallen_t >= DEFEAT_S:
 			_on_defeated()
+
+
+## A panel left open would let the fallen eat or throw things away.
+func _close_panels() -> void:
+	inventory_panel.close()
+	close_talk(player)
+	journal_panel.close()
+	cook_menu.close()
+	rest_menu.close()
+	rest_ask.close()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -482,6 +507,9 @@ func prompt(who: Player = null) -> String:
 	if not who.controls_enabled or not sim.is_alive(who.actor_id):
 		return ""
 	var key := Glyphs.label("interact", who.input)
+	var fallen: Player = coop.downed_beside(who)
+	if fallen:
+		return key + " (hold)   revive %s" % sim.player_name(fallen.actor_id)
 	var dropped := sim.dropped_pack_for(who.actor_id)
 	if dropped.size() > 0 and dropped[0].distance_to(who.global_position) <= INTERACT_RANGE:
 		return key + "   take the backpack"
@@ -514,6 +542,9 @@ func prompt(who: Player = null) -> String:
 ## the next try.
 func interact(who: Player = null) -> void:
 	who = who if who else player
+	# The button is being held for a partner on the ground.
+	if coop.downed_beside(who):
+		return
 	if take_pack(who):
 		return
 	var refusal := ""
@@ -609,9 +640,11 @@ func talk_to(villager: Villager, who: Player = null) -> void:
 		other.close()
 	_take_controls(who)
 	_hud_of(who).hush(true)
-	sim.report_event("talk", villager.dialogue.id, 1)
+	var mine: DialoguePanel = dialogue_panel if who == player else coop.dialogue_panel
+	mine.actor = who.actor_id
+	sim.report_event_for(who.actor_id, "talk", villager.dialogue.id, 1)
 	villager.start_talking(who.global_position)
-	(dialogue_panel if who == player else coop.dialogue_panel).open(villager)
+	mine.open(villager)
 
 
 ## Ends `who`'s conversation, if they are in one.
@@ -631,12 +664,15 @@ func _hud_of(who: Player) -> Hud:
 
 
 ## Reported on crossing over, so already being there when a quest asks for it does not count.
+## Either player's crossing does.
 func _report_far_bank() -> void:
-	var at := player.global_position
-	var there := _is_far_bank(at)
-	if there and not _on_far_bank:
-		sim.report_event("reach", "far_bank", 1)
-	_on_far_bank = there
+	for p in players:
+		if p.safe:
+			continue
+		var there := _is_far_bank(p.global_position)
+		if there and not p.on_far_bank:
+			sim.report_event_for(p.actor_id, "reach", "far_bank", 1)
+		p.on_far_bank = there
 
 
 func _is_far_bank(at: Vector3) -> bool:
@@ -645,16 +681,20 @@ func _is_far_bank(at: Vector3) -> bool:
 
 ## Reported for as long as the quest asks, so being there already counts.
 func _report_camp() -> void:
-	if sim.quest_stage(TALLY) == "search" and sim.is_alive(player.actor_id) \
-			and _flat_distance(camp.global_position) <= BanditCamp.RADIUS:
-		sim.report_event("reach", "bandit_camp", 1)
+	if sim.quest_stage(TALLY) != "search":
+		return
+	for p in players:
+		if not p.safe and sim.is_alive(p.actor_id) and _flat_distance(camp.global_position, p) <= BanditCamp.RADIUS:
+			sim.report_event_for(p.actor_id, "reach", "bandit_camp", 1)
+			return
 
 
 ## The other way to the book, for someone who would rather not fight, or has already.
 func search_chest(who: Player = null) -> void:
 	sound.cue("pickup", camp.chest.global_position)
-	_tell(who if who else player, _camp_text["chest_searched"])
-	sim.report_event("reach", "bandit_chest", 1)
+	who = who if who else player
+	_tell(who, _camp_text["chest_searched"])
+	sim.report_event_for(who.actor_id, "reach", "bandit_chest", 1)
 
 
 ## A bandit killed before the quest asked for it still leaves the road open. Looks at the bandits
@@ -772,7 +812,112 @@ func _on_menu_closed(who: Player = null) -> void:
 
 func _on_rested(sleep: int, guard: int, repair: int, who: Player = null) -> void:
 	who = who if who else player
-	var r := sim.rest(sleep, guard, repair, (rest_menu if who == player else coop.rest_menu).danger)
+	var danger := (rest_menu if who == player else coop.rest_menu).danger
+	var other := _partner_of(who)
+	if other:
+		_ask_to_rest(who, other, sleep, guard, repair, danger)
+	else:
+		_report_rest(sim.rest(sleep, guard, repair, danger), who)
+
+
+## The other player, if they are in the game and on their feet, else null.
+func _partner_of(who: Player) -> Player:
+	var actor := sim.partner_of(who.actor_id)
+	for p: Player in players:
+		if p.actor_id == actor:
+			return p
+	return null
+
+
+func _ask_of(who: Player) -> RestAsk:
+	return rest_ask if who == player else coop.rest_ask
+
+
+## Nothing passes until `other` agrees.
+func _ask_to_rest(who: Player, other: Player, sleep: int, guard: int, repair: int, danger: float) -> void:
+	var theirs := sim.player_name(other.actor_id)
+	if (dialogue_panel if other == player else coop.dialogue_panel).visible:
+		_tell(who, "%s is talking. Ask again in a moment." % theirs)
+		return
+	var chance := sim.ambush_chance(sleep, guard, repair, danger)
+	if not sim.propose_rest(who.actor_id, sleep, guard, repair, danger):
+		_tell(who, "You cannot rest with enemies about." if sim.enemy_near() else "No rest just now.")
+		return
+	for panel: CanvasLayer in [inventory_panel, journal_panel, cook_menu, rest_menu] if other == player else [coop.inventory_panel, coop.journal_panel, coop.cook_menu, coop.rest_menu]:
+		panel.close()
+	var hours: PackedStringArray = []
+	for part: Array in [[sleep, "asleep"], [guard, "on guard"], [repair, "at repairs"]]:
+		if part[0] > 0:
+			hours.append("%d h %s" % part)
+	_take_controls(who)
+	_take_controls(other)
+	_ask_of(who).open("Waiting for %s to agree to rest." % theirs, false)
+	_ask_of(other).open("%s asks to rest: %s. Ambush chance %.0f%% for each hour asleep or at repairs." % [sim.player_name(who.actor_id), ", ".join(hours), chance * 100.0], true)
+
+
+func _on_rest_agreed(who: Player) -> void:
+	var asker := player if who != player else coop.second
+	var r := sim.accept_rest(who.actor_id)
+	_end_rest_asks("")
+	if r.is_empty():
+		_tell(who, "No rest after all.")
+		_tell(asker, "No rest after all.")
+	else:
+		_report_rest(r, asker)
+
+
+## Shut without a yes. Whoever shut it, the question is off for both.
+func _on_ask_closed(who: Player) -> void:
+	_on_menu_closed(who)
+	if sim.decline_rest(who.actor_id):
+		var theirs := coop.second if who == player else player
+		# Also after a blow or a fall, so it blames nobody.
+		_tell(who, "The rest with %s is off." % sim.player_name(theirs.actor_id))
+		_tell(theirs, "The rest with %s is off." % sim.player_name(who.actor_id))
+		_ask_of(theirs).close()
+
+
+## Shuts both halves of the question, saying `why` to both if it is not "".
+func _end_rest_asks(why: String) -> void:
+	# Closed in the sim first, so that shutting the panels reads as nobody declining.
+	sim.decline_rest(player.actor_id)
+	rest_ask.close()
+	if coop.rest_ask:
+		coop.rest_ask.close()
+	if why != "":
+		hud.flash(why)
+		coop.flash(why)
+
+
+func _on_give(from_pack: bool, item: String, count: int, who: Player, panel: InventoryPanel) -> void:
+	var other := _partner_of(who)
+	if not other:
+		# Gone since the rows were built.
+		panel.refresh()
+		return
+	var theirs := sim.player_name(other.actor_id)
+	var their_panel: InventoryPanel = inventory_panel if other == player else coop.inventory_panel
+	var moved := sim.give(who.actor_id, other.actor_id, from_pack, item, count)
+	var said := ""
+	if moved == -1:
+		said = "%s is too far away to hand anything to." % theirs
+	elif moved == 0:
+		said = "%s has no room for the %s." % [theirs, item]
+	elif moved > 0:
+		var left := "" if moved == count else " %d left: %s has no more room." % [count - moved, theirs]
+		said = "You give %s %s x%d.%s" % [theirs, item, moved, left]
+		var got := "%s gives you %s x%d." % [sim.player_name(who.actor_id), item, moved]
+		_tell(other, got)
+		their_panel.note(got)
+		sound.cue("pack", who.global_position)
+	_tell(who, said)
+	panel.note(said)
+	panel.refresh()
+	if their_panel.visible:
+		their_panel.refresh()
+
+
+func _report_rest(r: PackedInt32Array, who: Player) -> void:
 	var text := "You rest %d hours." % r[0]
 	match r[1]:
 		1:
@@ -896,6 +1041,7 @@ func _on_player_hurt(result: String) -> void:
 	inventory_panel.close()
 	cook_menu.close()
 	rest_menu.close()
+	rest_ask.close()
 
 
 ## Robbed and left: ambushers go, the roamer goes home, you wake by a fire if there is one.
@@ -903,11 +1049,7 @@ func _on_defeated() -> void:
 	if _defeat_handled:
 		return
 	_defeat_handled = true
-	inventory_panel.close()
-	close_talk(player)
-	journal_panel.close()
-	cook_menu.close()
-	rest_menu.close()
+	_close_panels()
 	var before := sim.clock_text()
 	var alone := not coop.partner_standing(player)
 	sim.defeat()
@@ -923,7 +1065,7 @@ func _on_defeated() -> void:
 	coop.keep_apart()
 	sim.set_position(player.actor_id, wake)
 	# Being carried to a fire across the river is not a crossing.
-	_on_far_bank = _is_far_bank(wake)
+	player.on_far_bank = _is_far_bank(wake)
 	var when := " six hours later" if sim.clock_text() != before else ""
 	hud.flash("You come to%s. Your pouch is empty and your pack lies where you fell." % when)
 
@@ -991,11 +1133,15 @@ func load_game(path: String = "") -> bool:
 		path = save_path
 	if not sim.load_from(ProjectSettings.globalize_path(path)):
 		return false
+	# The new game has no question open.
+	rest_ask.close()
+	if coop.rest_ask:
+		coop.rest_ask.close()
 	player.recover()
 	player.global_position = open_spot(sim.position(player.actor_id))
 	sim.set_position(player.actor_id, player.global_position)
 	# A save made across the river has already had its crossing.
-	_on_far_bank = _is_far_bank(player.global_position)
+	player.on_far_bank = _is_far_bank(player.global_position)
 	for b in bandits:
 		b.queue_free()
 	bandits.clear()
@@ -1016,6 +1162,7 @@ func load_game(path: String = "") -> bool:
 	_bag_nodes.clear()
 	dummy.after_load()
 	coop.after_load()
+	_fallen_t = 0.0
 	_sync_world()
 	for v in villagers:
 		v.keep_hours(_evening(), true)
