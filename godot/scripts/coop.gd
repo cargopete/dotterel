@@ -42,6 +42,8 @@ var cook_menu: CookMenu
 var rest_menu: RestMenu
 var dialogue_panel: DialoguePanel
 var rest_ask: RestAsk
+## Each one's conversation as the other sees it: P1's half first.
+var mirrors: Array[DialogueMirror] = []
 ## The pad bindings of Godot's `ui_*` actions, each with the pad it answered to begin with.
 var _ui_pads := {}
 
@@ -224,6 +226,12 @@ func leave() -> void:
 	_lost = false
 	for node: Node in [hud, inventory_panel, journal_panel, cook_menu, rest_menu, rest_ask, dialogue_panel]:
 		node.queue_free()
+	for mirror in mirrors:
+		main.hud.menus.erase(mirror)
+		mirror.hide()
+		mirror.queue_free()
+	mirrors.clear()
+	main.hud.mirror = null
 	hud = null
 	inventory_panel = null
 	journal_panel = null
@@ -490,6 +498,7 @@ func _make_ui() -> void:
 	hud.guest = true
 	hud.bandits = func(): return main.bandits
 	hud.prompt = main.prompt.bind(second)
+	hud.partner = main.other_player.bind(second)
 	add_child(hud)
 	inventory_panel = main.make_inventory(second, hud)
 	inventory_panel.bedroll_requested.connect(main._on_bedroll_used.bind(second))
@@ -504,6 +513,24 @@ func _make_ui() -> void:
 	add_child(rest_ask)
 	dialogue_panel = main.make_dialogue(second)
 	add_child(dialogue_panel)
+	mirrors = [
+		_make_mirror(main.player, main.hud, second, dialogue_panel),
+		_make_mirror(second, hud, main.player, main.dialogue_panel),
+	]
+
+
+func _make_mirror(viewer: Player, own: Hud, talker: Player, source: DialoguePanel) -> DialogueMirror:
+	var mirror := DialogueMirror.new()
+	mirror.sim = main.sim
+	mirror.screen = main.split_screen
+	mirror.viewer = viewer
+	mirror.hud = own
+	mirror.talker = talker
+	mirror.source = source
+	own.mirror = mirror
+	own.menus.append(mirror)
+	add_child(mirror)
+	return mirror
 
 
 ## A small chevron over a head, shown only while the screen is split.

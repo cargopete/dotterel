@@ -30,6 +30,11 @@ var bandits: Callable
 var prompt: Callable
 ## The downed timer's lines, "" while nobody is down. Unset in a solo game.
 var down_line: Callable
+## Returns the other Player, or null.
+var partner: Callable
+## The partner's conversation as shown here, while there is a second player.
+var mirror: DialogueMirror
+var arrow: PartnerArrow
 
 var _prompt: Label
 var _root: HalfRoot
@@ -47,6 +52,7 @@ var _fatigue: Bar
 var _fatigue_label: Label
 var _tracker: Label
 var _help: Label
+var _foot: VBoxContainer
 var _notice: Label
 var _down: Label
 var _message: Label
@@ -146,6 +152,7 @@ func _ready() -> void:
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(foot)
+	_foot = foot
 	_message = _make_label(foot, 22)
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_help = _make_label(foot, 16)
@@ -174,6 +181,9 @@ func _ready() -> void:
 	_prompt.offset_right = 0
 	_prompt.offset_top = -200
 	_prompt.offset_bottom = -200
+
+	arrow = PartnerArrow.new()
+	_root.add_child(arrow)
 
 	player.hurt.connect(_on_hurt)
 
@@ -260,6 +270,11 @@ func _on_hurt(result: String) -> void:
 		flash("The pack drags at your dodge. %s drops it." % Glyphs.label("drop_pack", player.input))
 
 
+## True while a bandit who has noticed this player is close enough for the bars to show.
+func in_fight() -> bool:
+	return _target() != null
+
+
 ## The nearest bandit who has noticed the player.
 func _target() -> Bandit:
 	var best: Bandit = null
@@ -309,10 +324,34 @@ func _fit_half() -> void:
 	_target_box.offset_top = maxf(_vitals.size.y, _sky.size.y) + 24.0 if half else 24.0
 
 
+## Below the two top blocks and the down timer and above the E line, so the arrow covers no words.
+func _point_to_partner() -> void:
+	var other: Player = partner.call() if partner.is_valid() else null
+	if other == null or not player.controls_enabled:
+		arrow.hide()
+		return
+	var top := maxf(_vitals.position.y + _vitals.size.y, _sky.position.y + _sky.size.y) + 30.0
+	if _target_box.visible:
+		top = maxf(top, _target_box.position.y + _target_box.size.y + 30.0)
+	if _down.text != "":
+		# Its words sit in the middle of the label.
+		var words := _down.get_combined_minimum_size().y
+		top = maxf(top, _down.position.y + (_down.size.y + words) * 0.5 + 30.0)
+	var bottom := _root.size.y + _prompt.offset_top - _prompt.size.y - 30.0
+	var within := Rect2(40.0, top, _root.size.x - 80.0, maxf(bottom - top, 1.0))
+	arrow.point(player.camera(), player.global_position, other.global_position, within,
+			sim.player_name(other.actor_id))
+
+
 ## The message and the key help grow upwards from the foot, further on a half where they wrap. The
 ## E line sits above whatever of them shows.
 func _clear_foot() -> void:
-	var bottom := -200.0
+	# A mirrored talk sits at the foot, so the message goes above it.
+	var under := _help.size.y if _help.visible else 0.0
+	var mirrored := is_instance_valid(mirror) and mirror.visible
+	var lift := mirror.reach() + 8.0 - under if mirrored else 0.0
+	_foot.offset_bottom = -16.0 - maxf(lift, 0.0)
+	var bottom := minf(-200.0, -mirror.reach() - 8.0) if mirrored else -200.0
 	for l: Label in [_message, _help]:
 		if l.visible and l.modulate.a > 0.0:
 			bottom = minf(bottom, l.get_global_transform().origin.y / _root.scale.y - _root.position.y / _root.scale.y - _root.size.y - 4.0)
@@ -336,6 +375,7 @@ func _process(delta: float) -> void:
 	_prompt.text = prompt.call()
 	_prompt.visible = _prompt.text != ""
 	_clear_foot()
+	_point_to_partner()
 	if not _hushed:
 		_message_t -= delta
 	_message.visible = _message_t > 0.0

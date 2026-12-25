@@ -17,6 +17,8 @@ var speaker: Villager
 var actor := 0
 ## The dialogue node on show.
 var node := ""
+## The words of the replies on show, without their button marks.
+var offered := PackedStringArray()
 
 var _name: Label
 var _line: Label
@@ -92,6 +94,9 @@ func _say(next: String) -> void:
 		_replies.remove_child(old)
 		old.queue_free()
 	var choices := speaker.dialogue.choices(sim, node)
+	offered = PackedStringArray()
+	for choice: Dictionary in choices:
+		offered.append(choice["text"])
 	for i in choices.size():
 		var b := Button.new()
 		var mark := Glyphs.button(REPLY_BUTTONS[i]) if Glyphs.uses_pad(input) and i < REPLY_BUTTONS.size() else str(i + 1)
