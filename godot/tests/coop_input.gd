@@ -517,5 +517,8 @@ func _check_spare_dropout() -> void:
 	Input.joy_connection_changed.emit(7, true)
 	Input.joy_connection_changed.emit(8, true)
 	await _frames(2)
-	_check(_p1.device == 7 and joiner.device == 8 and _main.hud._notice.text == "", "two lost pads are both bound again: %d %d" % [_p1.device, joiner.device])
+	_check(_p1.device == -1 and joiner.device == -1, "two identical pads back are nobody's until claimed: %d %d" % [_p1.device, joiner.device])
+	await _tap(7, JOY_BUTTON_RIGHT_SHOULDER)
+	await _tap(8, JOY_BUTTON_LEFT_SHOULDER)
+	_check(_p1.device == 8 and joiner.device == 7 and _main.hud._notice.text == "", "R1 is player 2 and L1 player 1: %d %d" % [_p1.device, joiner.device])
 	_finished += 1
