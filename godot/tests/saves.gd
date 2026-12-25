@@ -80,6 +80,65 @@ func _co_op() -> void:
 	_check(sim.is_taken(900), "and the pickup stays taken")
 
 
+## A build from before #50 writes straight over camp.ron, so .bak can hold the only co-op game.
+func _old_build_over_co_op() -> void:
+	_clear()
+	await _start()
+	_main.save_game()
+	var solo: String = FileAccess.get_file_as_string(SAVE)
+	var p2: int = _main.sim.add_player("Player 2")
+	_check(_main.sim.pick_up_for(p2, 900, "berries"), "P2 gains berries")
+	var kit: Array = _main.sim.stacks_for(p2, false)
+	await _tap(KEY_F5)
+	await _tap(KEY_F5)
+	var co_op: String = _saves().get("camp.ron.bak", "")
+	_check(co_op.begins_with("V3(("), "two F5 presses leave a co-op backup")
+
+	_write(solo)
+	await _start()
+	await _tap(KEY_F9)
+	await _tap(KEY_F5)
+	await _tap(KEY_F5)
+	var files := _saves()
+	_check(files.values().has(co_op), "the co-op backup outlives the solo saves %s" % [files.keys()])
+	for i in 5:
+		await _tap(KEY_F5)
+	_check(_saves().keys() == files.keys(), "and more saves keep no more copies %s" % [_saves().keys()])
+
+	# Back to the kept copy, as the README says to.
+	var kept := ""
+	for f: String in files:
+		if f.begins_with("camp.ron.kept-") and files[f] == co_op:
+			kept = files[f]
+	_write(kept)
+	await _start()
+	await _tap(KEY_F9)
+	_check(_main.sim.add_player("Player 2") == p2 and _main.sim.stacks_for(p2, false) == kit,
+		"the kept game brings P2 back with their berries")
+
+
+func _backup_without_a_save() -> void:
+	_clear()
+	await _start()
+	await _tap(KEY_F5)
+	await _tap(KEY_F5)
+	var backup: String = _saves().get("camp.ron.bak", "")
+	DirAccess.remove_absolute(SAVE)
+	_main.player.global_position += Vector3(2, 0, 0)
+	await _tap(KEY_F9)
+	_check(_main.hud._message.text == "No save to load.", "without camp.ron there is nothing to load")
+	await _tap(KEY_F5)
+	_main.player.global_position += Vector3(2, 0, 0)
+	await _tap(KEY_F5)
+	var files := _saves()
+	_check(backup != "" and files.values().has(backup),
+		"a backup with no save beside it outlives two saves %s" % [files.keys()])
+	for i in 5:
+		_main.player.global_position += Vector3(1, 0, 0)
+		await _tap(KEY_F5)
+	_check(_saves().keys() == files.keys(), "and more saves keep no more copies %s" % [_saves().keys()])
+
+
 func _start() -> void:
 	if _main != null:
 		_main.free()
@@ -134,6 +193,8 @@ func _run() -> void:
 	_check(files.size() == 2, "a build's own saves leave only the save and its backup %s" % [files.keys()])
 
 	await _co_op()
+	await _old_build_over_co_op()
+	await _backup_without_a_save()
 
 	_clear()
 	DirAccess.remove_absolute(DIR)
