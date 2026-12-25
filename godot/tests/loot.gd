@@ -99,7 +99,8 @@ func _check_bandit_loot() -> void:
 	_check(is_equal_approx(_weight(), before), "too far away to loot")
 	await _stand_at(Vector3(4, 0, 4.8))
 	await _key(KEY_E)
-	_check(absf(_weight() - before - 2.2) < 0.001, "E loots the body: %.1f -> %.1f kg" % [before, _weight()])
+	# At least the guaranteed 2.2 kg; the dice may add to it.
+	_check(_weight() - before > 2.199, "E loots the body: %.1f -> %.1f kg" % [before, _weight()])
 	_check(_sim.bag_ids().is_empty() and _main._bag_nodes.is_empty(), "the emptied bag is gone")
 
 

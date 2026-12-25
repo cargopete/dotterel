@@ -50,6 +50,9 @@ static func make() -> Dictionary[String, AudioStreamWAV]:
 		"pickup": _wav(_mix(
 			_shape(_tone(0.1, 540, 500, 2), 0.001, 3.0), 1.0,
 			_shape(_noise(rng, 0.05, 400, 4000, 1500), 0.001, 2.0), 0.5)),
+		"loot": _wav(_mix(
+			_shape(_tone(0.22, 880, 880, 3), 0.001, 3.0), 0.7,
+			_shape(_tone(0.34, 1320, 1330, 2), 0.09, 2.0), 1.0)),
 		"pack": _wav(_shape(_noise(rng, 0.32, 120, 2200, 350), 0.03, 2.0)),
 		"robin": _wav(_robin(rng)),
 		"owl": _wav(_owl()),

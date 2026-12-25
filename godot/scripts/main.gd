@@ -85,7 +85,7 @@ var _fire_nodes: Array[Node3D] = []
 var _fire_at := PackedVector3Array()
 var _pack_node: Node3D
 var _bedroll_node: Node3D
-## Bag id to the sack drawn for it.
+## Bag id to the pouch drawn for it.
 var _bag_nodes := {}
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
@@ -604,11 +604,13 @@ func interact(who: Player = null) -> void:
 
 ## Each of these takes what it can and returns "", or returns why it cannot.
 func _loot_bag(id: int, who: Player) -> String:
+	var at := sim.bag_position(id)
 	var taken := sim.loot_for(who.actor_id, id)
 	if taken.is_empty():
 		return "No room for any of it."
-	sound.cue("pickup", who.global_position)
-	_tell(who, "You take %s." % ", ".join(taken))
+	sound.cue("loot", at)
+	var rest := " No room for the rest." if sim.bag_ids().has(id) else ""
+	_tell(who, "Looted: %s.%s" % [", ".join(taken), rest])
 	return ""
 
 
@@ -1247,9 +1249,9 @@ func _sync_bags() -> void:
 			_bag_nodes.erase(id)
 	for id: int in ids:
 		if not _bag_nodes.has(id):
-			var node := _bag_mesh()
+			var node := LootPouch.make()
 			add_child(node)
-			node.global_position = sim.bag_position(id)
+			node.global_position = _beside_body(sim.bag_position(id))
 			_bag_nodes[id] = node
 
 
@@ -1358,43 +1360,24 @@ func _item_mesh(item: String) -> MeshInstance3D:
 	return node
 
 
-## A tied sack with a name over it. The name draws through bodies and walls, since your own
-## character stands between the camera and a bag at your feet.
-func _bag_mesh() -> Node3D:
-	var root := Node3D.new()
-	var cloth := Color(0.62, 0.42, 0.18)
-	for part: Array in [
-		# [top radius, bottom radius, height, centre height, colour]
-		[0.22, 0.32, 0.38, 0.19, cloth],
-		[0.07, 0.22, 0.16, 0.46, cloth],
-		[0.1, 0.1, 0.06, 0.55, Color(0.75, 0.1, 0.08)],
-		[0.16, 0.07, 0.14, 0.65, cloth],
-	]:
-		var piece := MeshInstance3D.new()
-		var m := CylinderMesh.new()
-		m.top_radius = part[0]
-		m.bottom_radius = part[1]
-		m.height = part[2]
-		piece.mesh = m
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = part[4]
-		mat.emission_enabled = true
-		mat.emission = mat.albedo_color
-		mat.emission_energy_multiplier = 0.35
-		piece.material_override = mat
-		piece.position.y = part[3]
-		root.add_child(piece)
-	var tag := Label3D.new()
-	tag.text = "Loot"
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.no_depth_test = true
-	tag.pixel_size = 0.007
-	tag.outline_size = 10
-	tag.modulate = Color(1.0, 0.85, 0.35)
-	tag.position.y = 1.05
-	tag.visibility_range_end = 20.0
-	root.add_child(tag)
-	return root
+## Where to draw a bag at `at`: clear of a body lying there, and not through a wall. The sim keeps
+## the bag at the body, so reach is measured from there.
+func _beside_body(at: Vector3) -> Vector3:
+	for b in bandits:
+		if sim.is_alive(b.actor_id) or b.global_position.distance_to(at) > 0.5:
+			continue
+		var space := get_world_3d().direct_space_state
+		var side := b.global_basis.x
+		var front := b.global_basis.z
+		for way: Vector3 in [side, -side, front, -front]:
+			var spot := at + way * 0.9
+			var up := Vector3.UP * 0.6
+			if space.intersect_ray(PhysicsRayQueryParameters3D.create(at + up, spot + up)):
+				continue
+			var down := space.intersect_ray(PhysicsRayQueryParameters3D.create(spot + up, spot - up * 2.0))
+			if down:
+				return down["position"]
+	return at
 
 
 func _pack_mesh() -> Node3D:
