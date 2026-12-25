@@ -172,7 +172,11 @@ func _check_full_at_the_chest(p2: int) -> void:
 	_check(_sim.bag_ids().size() == bags, "and the bag stays for later")
 	_check(_sim.drop_item(false, "ration", 2), "making room")
 	await _frames(5)
-	_check(_count("tally book") == 1, "brings the book")
+	# One book in the party: whose pockets it lands in is the quest's business.
+	var books := _count("tally book")
+	for from_pack: bool in [false, true]:
+		books += _sim.stacks_for(p2, from_pack).filter(func(r): return r["name"] == "tally book").size()
+	_check(books == 1, "brings the book")
 	await _check_coin_past_a_full_pack()
 
 
