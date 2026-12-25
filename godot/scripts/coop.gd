@@ -11,6 +11,8 @@ const MARKS := [Color(0.95, 0.5, 0.2), Color(0.2, 0.85, 0.8)]
 const BESIDE := 1.5
 ## A campfire this close will do when there is no room beside P1.
 const NEAR_FIRE := 15.0
+## A joypad id that no controller is given.
+const NO_PAD := 1000
 
 var main: Node3D
 var second: Player
@@ -30,13 +32,15 @@ var _bedroll: Node3D
 ## True while P1 and P2 overlap at a spawn and must not push each other.
 var _overlapping := false
 
-var _ui: CanvasLayer
-var _health: Bar
-var _stamina: Bar
-var _message: Label
-var _message_t := 0.0
-var _notice: Label
-var _sheet: PanelContainer
+## P2's own, while they are in.
+var hud: Hud
+var inventory_panel: InventoryPanel
+var journal_panel: JournalPanel
+var cook_menu: CookMenu
+var rest_menu: RestMenu
+var dialogue_panel: DialoguePanel
+## The pad bindings of Godot's `ui_*` actions, each with the pad it answered to begin with.
+var _ui_pads := {}
 
 
 func _ready() -> void:
@@ -78,7 +82,7 @@ func on_spare_pressed(_device: int) -> void:
 
 ## Brings P2 in on pad `device`, beside P1.
 func join(device: int) -> void:
-	if second:
+	if second or get_tree().paused:
 		return
 	var actor: int = main.sim.add_player(NAME)
 	# Saved dead: they pay for it now, with the pack left where they fell.
@@ -124,6 +128,7 @@ func join(device: int) -> void:
 func leave() -> void:
 	if not second:
 		return
+	_close_panels()
 	main.close_talk(second)
 	if not _lost:
 		main.sim.set_position(second.actor_id, second.global_position)
@@ -141,9 +146,14 @@ func leave() -> void:
 	_leaving.append(second)
 	second = null
 	_lost = false
-	_ui.queue_free()
-	_ui = null
-	_sheet = null
+	for node: Node in [hud, inventory_panel, journal_panel, cook_menu, rest_menu, dialogue_panel]:
+		node.queue_free()
+	hud = null
+	inventory_panel = null
+	journal_panel = null
+	cook_menu = null
+	rest_menu = null
+	dialogue_panel = null
 	main.hud.notice_slot = -1
 	main.hud.flash("%s leaves." % name_)
 
@@ -221,6 +231,7 @@ func write_position() -> void:
 func after_load() -> void:
 	if not second:
 		return
+	_close_panels()
 	main.close_talk(second)
 	var saved: bool = main.sim.waiting_player() != 0
 	var actor: int = main.sim.add_player(NAME)
@@ -247,7 +258,7 @@ func _on_defeated() -> void:
 	if _defeat_handled or not second:
 		return
 	_defeat_handled = true
-	_close_sheet()
+	_close_panels()
 	main.close_talk(second)
 	var before: String = main.sim.clock_text()
 	var alone := not partner_standing(second)
@@ -267,6 +278,9 @@ func _on_defeated() -> void:
 func _on_hurt(result: String) -> void:
 	if result != "dodged" and result != "block" and not result.begins_with("parry"):
 		main.close_talk(second)
+		inventory_panel.close()
+		cook_menu.close()
+		rest_menu.close()
 
 
 func _physics_process(delta: float) -> void:
@@ -275,15 +289,8 @@ func _physics_process(delta: float) -> void:
 	if _overlapping and not _overlap():
 		main.player.remove_collision_exception_with(second)
 		_overlapping = false
-	if second.input.lost:
-		if not _lost:
-			_go_still()
-		_lost_t += delta
-		if _lost_t >= disconnect_timeout:
-			leave()
+	if wait_for_pad(delta):
 		return
-	if _lost:
-		_come_back()
 	main.sim.set_position(second.actor_id, second.global_position)
 	if main.sim.is_alive(second.actor_id):
 		_defeat_handled = false
@@ -291,7 +298,7 @@ func _physics_process(delta: float) -> void:
 	elif not _defeat_handled:
 		# As for P1: they watch themselves fall before waking, whatever killed them.
 		if _fallen_t == 0.0:
-			_close_sheet()
+			_close_panels()
 			main.close_talk(second)
 		second.fall()
 		_fallen_t += delta
@@ -299,11 +306,28 @@ func _physics_process(delta: float) -> void:
 			_on_defeated()
 
 
+## Waits out P2's lost controller, or takes it back up. True while it is gone. The pause menu calls
+## this too, so the wait is no longer with the game stopped.
+func wait_for_pad(delta: float) -> bool:
+	if not second:
+		return false
+	if second.input.lost:
+		if not _lost:
+			_go_still()
+		_lost_t += delta
+		if _lost_t >= disconnect_timeout:
+			leave()
+		return true
+	if _lost:
+		_come_back()
+	return false
+
+
 ## A lost controller: they stand where they are, and nothing in the world touches them.
 func _go_still() -> void:
 	_lost = true
 	_lost_t = 0.0
-	_close_sheet()
+	_close_panels()
 	main.close_talk(second)
 	second.controls_enabled = false
 	second.safe = true
@@ -322,21 +346,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not second or _lost:
 		return
 	var input := second.input
-	if _sheet and _sheet.visible:
-		if input.event_pressed(event, "jump"):
-			get_viewport().set_input_as_handled()
-			leave()
-		elif input.is_cancel(event):
-			get_viewport().set_input_as_handled()
-			_close_sheet()
-		return
 	# The fallen may not eat, build or open anything.
 	if not second.controls_enabled or not input.accepts(event) or not main.sim.is_alive(second.actor_id):
 		return
-	if input.event_pressed(event, "system"):
-		second.controls_enabled = false
-		_sheet.show()
-	elif input.event_pressed(event, "interact"):
+	if input.event_pressed(event, "interact"):
 		main.interact(second)
 	elif input.event_pressed(event, "eat"):
 		main.eat(main.sim.best_food_for(second.actor_id), "Nothing fit to eat within reach.", second)
@@ -348,91 +361,57 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif input.event_pressed(event, "drop_pack"):
 		if not main.drop_pack(second) and not main.take_pack(second):
 			flash("Your pack is out of reach.")
-	else:
-		for action: String in ["inventory", "journal", "rest"]:
-			if input.event_pressed(event, action):
-				flash("Only the first player can open that for now.")
+	elif input.event_pressed(event, "rest"):
+		main.open_rest(second)
 
 
-func _close_sheet() -> void:
-	if _sheet and _sheet.visible:
-		_sheet.hide()
-		second.controls_enabled = true
+func _close_panels() -> void:
+	if inventory_panel:
+		for panel: CanvasLayer in [inventory_panel, journal_panel, cook_menu, rest_menu]:
+			panel.close()
+		main.close_talk(second)
 
 
 ## Says `text` in P2's half.
 func flash(text: String) -> void:
-	if _message:
-		_message.text = text
-		_message_t = 5.0
+	if hud:
+		hud.flash(text)
 
 
 ## What P2's half says just now, "" if nothing.
 func message_text() -> String:
-	return _message.text if _message and _message.visible else ""
+	return hud.message_text() if hud else ""
 
 
 func notice_text() -> String:
-	return _notice.text if _notice else ""
+	return hud.notice_text() if hud else ""
 
 
-func sheet_open() -> bool:
-	return _sheet != null and _sheet.visible
-
-
+## P2's HUD and panels. Children of this node, which sits ahead of the router in the tree, so
+## the router still notes each event before a panel takes it.
 func _make_ui() -> void:
-	_ui = CanvasLayer.new()
-	_ui.name = "SecondUi"
-	main.split_screen.view(1).get_child(0).add_child(_ui)
-
-	var foot := VBoxContainer.new()
-	foot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	foot.offset_left = 16
-	foot.offset_right = -16
-	foot.offset_bottom = -16
-	foot.alignment = BoxContainer.ALIGNMENT_END
-	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui.add_child(foot)
-	_message = _label(foot, 22)
-	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_message_t = 0.0
-	_health = Bar.make(Vector2(300, 18), Color(0.72, 0.16, 0.13))
-	_stamina = Bar.make(Vector2(300, 12), Color(0.35, 0.62, 0.25))
-	for bar: Bar in [_health, _stamina]:
-		bar.size_flags_horizontal = Control.SIZE_SHRINK_END
-		foot.add_child(bar)
-
-	_notice = _label(_ui, 30)
-	_notice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_notice.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	_sheet = PanelContainer.new()
-	_sheet.set_anchors_preset(Control.PRESET_CENTER)
-	_sheet.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_sheet.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var back := StyleBoxFlat.new()
-	back.bg_color = Color(0.08, 0.07, 0.06, 0.93)
-	back.set_content_margin_all(18)
-	back.set_corner_radius_all(8)
-	_sheet.add_theme_stylebox_override("panel", back)
-	_ui.add_child(_sheet)
-	var box := VBoxContainer.new()
-	_sheet.add_child(box)
-	_label(box, 24).text = "%s's menu" % NAME
-	_label(box, 20).text = "%s: Leave co-op" % Glyphs.button(JOY_BUTTON_A)
-	_label(box, 20).text = "%s: Back" % Glyphs.button(JOY_BUTTON_B)
-	_sheet.hide()
-
-
-func _label(parent: Node, font_size: int) -> Label:
-	var l := Label.new()
-	l.add_theme_font_size_override("font_size", font_size)
-	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	parent.add_child(l)
-	return l
+	hud = Hud.new()
+	hud.name = "SecondHud"
+	hud.sim = main.sim
+	hud.player = second
+	hud.screen = main.split_screen
+	hud.router = main.router
+	hud.notice_slot = 1
+	hud.guest = true
+	hud.bandits = func(): return main.bandits
+	hud.prompt = main.prompt.bind(second)
+	add_child(hud)
+	inventory_panel = main.make_inventory(second, hud)
+	inventory_panel.bedroll_requested.connect(main._on_bedroll_used.bind(second))
+	add_child(inventory_panel)
+	journal_panel = main.make_journal(second, hud)
+	add_child(journal_panel)
+	cook_menu = main.make_cook(second, hud)
+	add_child(cook_menu)
+	rest_menu = main.make_rest(second, hud)
+	add_child(rest_menu)
+	dialogue_panel = main.make_dialogue(second)
+	add_child(dialogue_panel)
 
 
 ## A small chevron over a head, shown only while the screen is split.
@@ -468,7 +447,30 @@ func sync_world() -> void:
 		_bedroll.global_position = bedroll[0]
 
 
+## Godot's `ui_*` actions answer every pad. While P2 is in they answer P1's alone, so that P2's
+## moves nothing P1 has clicked; P2's panels read their pad themselves.
+func _bind_ui() -> void:
+	if _ui_pads.is_empty():
+		for action: StringName in InputMap.get_actions():
+			if not action.begins_with("ui_"):
+				continue
+			for event: InputEvent in InputMap.action_get_events(action):
+				if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+					_ui_pads[event] = event.device
+	# Without a pad of P1's, one that no controller has.
+	var mine: int = main.player.input.device if main.player.input.device >= 0 else NO_PAD
+	for event: InputEvent in _ui_pads:
+		event.device = mine if second else _ui_pads[event]
+
+
+## The bindings outlive the scene.
+func _exit_tree() -> void:
+	for event: InputEvent in _ui_pads:
+		event.device = _ui_pads[event]
+
+
 func _process(delta: float) -> void:
+	_bind_ui()
 	for gone: Player in _leaving.duplicate():
 		if not main.split_screen.holds(gone):
 			_leaving.erase(gone)
@@ -478,12 +480,3 @@ func _process(delta: float) -> void:
 			_marks.erase(p)
 		else:
 			_marks[p].visible = main.split_screen.is_split()
-	if not second:
-		return
-	_message_t -= delta
-	_message.visible = _message_t > 0.0
-	_notice.text = main.router.notice(1)
-	var v: PackedFloat32Array = main.sim.vitals(second.actor_id)
-	if v.size() >= 7:
-		_health.set_values(v[0] / v[2], v[1] / v[2])
-		_stamina.set_values(v[3] / v[5], v[4] / v[5])

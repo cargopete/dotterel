@@ -208,6 +208,14 @@ impl Sim {
         temperature::thermal(self.felt_under(&self.players[0], Some(self.shelter())))
     }
 
+    /// `sleep_thermal` for any player.
+    pub fn sleep_thermal_for(&self, actor: ActorId) -> Option<Thermal> {
+        let c = self.character(actor)?;
+        Some(temperature::thermal(
+            self.felt_under(c, self.shelter_for(actor)),
+        ))
+    }
+
     fn modifiers_of(&self, c: &PlayerCharacter) -> Modifiers {
         let mut m = modifiers::player(&c.needs, self.thermal_of(c), &c.inventory);
         for &effect in c.effects.keys() {
@@ -680,6 +688,27 @@ mod tests {
         assert!(sim.apply_hit(d, 1.0, 1.0).is_none());
         sim.revive(d);
         assert!(sim.apply_hit(d, 1.0, 1.0).is_some());
+    }
+
+    #[test]
+    fn each_player_has_their_own_sleeping_warmth() {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        let second = sim.add_player("Elia");
+        sim.actors.get_mut(&second).unwrap().position = crate::rest::INN_BED;
+        assert_eq!(
+            sim.sleep_thermal_for(sim.players[0].actor),
+            Some(sim.sleep_thermal())
+        );
+        assert_eq!(
+            sim.sleep_thermal_for(second),
+            Some(temperature::thermal(sim.felt_under(
+                sim.character(second).unwrap(),
+                Some(Shelter::Bed)
+            )))
+        );
+        let nobody = sim.spawn(ActorKind::Bandit);
+        assert_eq!(sim.sleep_thermal_for(nobody), None);
     }
 
     fn duel() -> (Sim, ActorId, ActorId) {

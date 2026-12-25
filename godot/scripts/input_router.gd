@@ -11,6 +11,8 @@ var sources: Array[PlayerInput] = []
 
 
 func _ready() -> void:
+	# A pad comes back while the game is paused for it.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	PlayerInput.pads.clear()
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	for id in Input.get_connected_joypads():

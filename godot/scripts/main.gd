@@ -66,6 +66,7 @@ var inventory_panel: InventoryPanel
 var cook_menu: CookMenu
 var dialogue_panel: DialoguePanel
 var journal_panel: JournalPanel
+var pause_menu: PauseMenu
 var router: InputRouter
 var villagers: Array[Villager] = []
 var camp: BanditCamp
@@ -84,8 +85,6 @@ var _bedroll_node: Node3D
 var _bag_nodes := {}
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
-## Who the dialogue panel is open for.
-var _talker: Player
 var _on_far_bank := false
 var day_night: DayNight
 ## How long you watch yourself fall before waking; 0 wakes at once, and the death clip is not seen.
@@ -171,54 +170,30 @@ func _ready() -> void:
 	hud.player = player
 	hud.bandits = func(): return bandits
 	hud.prompt = prompt
+	hud.screen = split_screen
 	add_child(hud)
 
-	rest_menu = RestMenu.new()
-	rest_menu.sim = sim
-	rest_menu.input = player.input
-	rest_menu.danger = DANGER
-	rest_menu.rested.connect(_on_rested)
-	rest_menu.closed.connect(_on_menu_closed)
-	rest_menu.roll_up_requested.connect(_on_roll_up)
+	rest_menu = make_rest(player, hud)
 	add_child(rest_menu)
 
-	inventory_panel = InventoryPanel.new()
-	inventory_panel.sim = sim
-	inventory_panel.input = player.input
-	inventory_panel.set_down = _set_down
-	inventory_panel.can_open = func(): return player.controls_enabled and sim.is_alive(player.actor_id)
-	inventory_panel.opened.connect(_take_controls)
-	inventory_panel.closed.connect(_on_menu_closed)
-	inventory_panel.used.connect(_flash_eaten)
-	inventory_panel.thrown.connect(func(item): hud.flash("You drop the %s." % item))
-	inventory_panel.pack_drop_requested.connect(_on_panel_pack_drop)
-	inventory_panel.bedroll_requested.connect(_on_bedroll_used)
+	inventory_panel = make_inventory(player, hud)
+	inventory_panel.bedroll_requested.connect(_on_bedroll_used.bind(player))
 	add_child(inventory_panel)
 
-	cook_menu = CookMenu.new()
-	cook_menu.sim = sim
-	cook_menu.input = player.input
-	cook_menu.cooked.connect(_on_cooked)
-	cook_menu.closed.connect(_on_menu_closed)
+	cook_menu = make_cook(player, hud)
 	add_child(cook_menu)
 
-	dialogue_panel = DialoguePanel.new()
-	dialogue_panel.sim = sim
-	dialogue_panel.input = player.input
-	dialogue_panel.closed.connect(_on_talk_closed)
+	dialogue_panel = make_dialogue(player)
 	add_child(dialogue_panel)
 	player.hurt.connect(func(_result): close_talk(player))
 
-	journal_panel = JournalPanel.new()
-	journal_panel.sim = sim
-	journal_panel.input = player.input
-	journal_panel.can_open = func(): return player.controls_enabled and sim.is_alive(player.actor_id)
-	journal_panel.opened.connect(_take_controls)
-	journal_panel.opened.connect(func(): hud.hush(true))
-	journal_panel.closed.connect(_on_menu_closed)
-	journal_panel.closed.connect(func(): hud.hush(false))
+	journal_panel = make_journal(player, hud)
 	add_child(journal_panel)
-	player.hurt.connect(func(_result): journal_panel.close())
+
+	# Ahead of the panels in hearing a press, and behind the router.
+	pause_menu = PauseMenu.new()
+	pause_menu.main = self
+	add_child(pause_menu)
 
 	# Last, so that it sees each event before anything that acts on it.
 	router = InputRouter.new()
@@ -229,7 +204,82 @@ func _ready() -> void:
 	router.spare_pressed.connect(coop.on_spare_pressed)
 
 
+## A backpack panel for `who`, who reads about it on `own`. The caller adds it to the tree.
+func make_inventory(who: Player, own: Hud) -> InventoryPanel:
+	var panel := InventoryPanel.new()
+	panel.sim = sim
+	panel.player = who
+	panel.input = who.input
+	panel.screen = split_screen
+	panel.set_down = _set_down.bind(who)
+	panel.can_open = func(): return who.controls_enabled and sim.is_alive(who.actor_id)
+	own.menus.append(panel)
+	panel.opened.connect(_take_controls.bind(who))
+	panel.closed.connect(_on_menu_closed.bind(who))
+	panel.used.connect(_flash_eaten.bind(who))
+	panel.thrown.connect(func(item): own.flash("You drop the %s." % item))
+	panel.pack_drop_requested.connect(_on_panel_pack_drop.bind(who, panel))
+	return panel
+
+
+func make_journal(who: Player, own: Hud) -> JournalPanel:
+	var panel := JournalPanel.new()
+	panel.sim = sim
+	panel.input = who.input
+	panel.screen = split_screen
+	panel.can_open = func(): return who.controls_enabled and sim.is_alive(who.actor_id)
+	panel.opened.connect(_take_controls.bind(who))
+	panel.opened.connect(func(): own.hush(true))
+	panel.closed.connect(_on_menu_closed.bind(who))
+	panel.closed.connect(func(): own.hush(false))
+	who.hurt.connect(func(_result): panel.close())
+	own.menus.append(panel)
+	return panel
+
+
+func make_cook(who: Player, own: Hud) -> CookMenu:
+	var menu := CookMenu.new()
+	menu.sim = sim
+	menu.player = who
+	menu.input = who.input
+	menu.screen = split_screen
+	menu.cooked.connect(_on_cooked.bind(who))
+	menu.closed.connect(_on_menu_closed.bind(who))
+	own.menus.append(menu)
+	return menu
+
+
+func make_rest(who: Player, own: Hud) -> RestMenu:
+	var menu := RestMenu.new()
+	menu.sim = sim
+	menu.player = who
+	menu.input = who.input
+	menu.screen = split_screen
+	menu.danger = DANGER
+	menu.rested.connect(_on_rested.bind(who))
+	menu.closed.connect(_on_menu_closed.bind(who))
+	menu.roll_up_requested.connect(_on_roll_up.bind(who))
+	own.menus.append(menu)
+	return menu
+
+
+func make_dialogue(who: Player) -> DialoguePanel:
+	var panel := DialoguePanel.new()
+	panel.sim = sim
+	panel.input = who.input
+	panel.screen = split_screen
+	panel.closed.connect(_on_talk_closed.bind(who))
+	return panel
+
+
 func _process(_delta: float) -> void:
+	# On the couch the pointer stays out of the picture.
+	if coop.second and Glyphs.uses_pad(player.input):
+		if Input.mouse_mode != Input.MOUSE_MODE_HIDDEN:
+			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	elif Input.mouse_mode == Input.MOUSE_MODE_HIDDEN and player.controls_enabled:
+		# P2 has left, or P1 has gone back to the mouse.
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	day_night.show_hour(sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override)
 	camp.set_opened(sim.quest_stage(TALLY) in ["found", "returned", "kept"])
 	for v in villagers:
@@ -307,7 +357,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.flash("Sound off." if sound.toggle_mute() else "Sound on.")
 	elif input.event_pressed(event, "rest"):
 		open_rest()
-	elif input.event_pressed(event, "system"):
+	elif input.event_pressed(event, "system") and not coop.second:
 		hud.flash("Hold Options: Square saves, Triangle loads, Circle mutes, Cross shows help.")
 
 
@@ -361,17 +411,18 @@ func _tell(who: Player, text: String) -> void:
 		coop.flash(text)
 
 
-func open_cooking() -> void:
+func open_cooking(who: Player = null) -> void:
+	who = who if who else player
 	if sim.enemy_near():
-		hud.flash("You cannot cook with enemies about.")
+		_tell(who, "You cannot cook with enemies about.")
 		return
-	_take_controls()
-	cook_menu.open()
+	_take_controls(who)
+	(cook_menu if who == player else coop.cook_menu).open()
 
 
-func _on_cooked(item: String) -> void:
-	sound.cue("pickup", player.global_position)
-	hud.flash("You cook %s." % item)
+func _on_cooked(item: String, who: Player) -> void:
+	sound.cue("pickup", who.global_position)
+	_tell(who, "You cook %s." % item)
 
 
 func drop_pack(who: Player = null) -> bool:
@@ -392,10 +443,10 @@ func take_pack(who: Player = null) -> bool:
 	return true
 
 
-func _on_panel_pack_drop() -> void:
-	drop_pack()
+func _on_panel_pack_drop(who: Player, panel: InventoryPanel) -> void:
+	drop_pack(who)
 	_sync_world()
-	inventory_panel.refresh()
+	panel.refresh()
 
 
 ## What E can act on besides the pack, nearest first: the bags, the things lying about, a villager,
@@ -435,9 +486,6 @@ func prompt(who: Player = null) -> String:
 	if dropped.size() > 0 and dropped[0].distance_to(who.global_position) <= INTERACT_RANGE:
 		return key + "   take the backpack"
 	var choices := _reach(who)
-	# Only P1 can cook or rest so far, so P2 is not offered either.
-	if who != player:
-		choices = choices.filter(func(c): return c[1] not in ["cook", "rest"])
 	if choices.is_empty():
 		return ""
 	var at: Array = choices[0]
@@ -480,13 +528,10 @@ func interact(who: Player = null) -> void:
 				search_chest(who)
 			"talk":
 				talk_to(choice[2], who)
-			"cook", "rest":
-				if who != player:
-					why = "Only the first player can cook or rest for now."
-				elif choice[1] == "cook":
-					open_cooking()
-				else:
-					open_rest()
+			"cook":
+				open_cooking(who)
+			"rest":
+				open_rest(who)
 		if why.is_empty():
 			return
 		if refusal.is_empty():
@@ -554,36 +599,35 @@ func talk_to(villager: Villager, who: Player = null) -> void:
 	if sim.enemy_near():
 		_tell(who, "Not with enemies about.")
 		return
-	# One conversation at a time.
-	if dialogue_panel.visible and _talker != who:
-		_tell(who, "Wait for the other talk to end.")
-		return
-	_talker = who
-	if who == player:
-		_take_controls()
-	else:
-		who.controls_enabled = false
-	hud.hush(true)
-	dialogue_panel.input = who.input
+	# A villager speaks to one at a time.
+	var other: DialoguePanel = coop.dialogue_panel if who == player else dialogue_panel
+	if other and other.visible and other.speaker == villager:
+		# One whose pad is gone cannot end it, so it ends for them.
+		if not (other.input.lost and other.input.last_used == PlayerInput.JOYPAD):
+			_tell(who, "Wait for the other talk to end.")
+			return
+		other.close()
+	_take_controls(who)
+	_hud_of(who).hush(true)
 	sim.report_event("talk", villager.dialogue.id, 1)
 	villager.start_talking(who.global_position)
-	dialogue_panel.open(villager)
+	(dialogue_panel if who == player else coop.dialogue_panel).open(villager)
 
 
-## Ends the conversation if it is `who`'s.
+## Ends `who`'s conversation, if they are in one.
 func close_talk(who: Player) -> void:
-	if _talker == who or (not _talker and who == player):
-		dialogue_panel.close()
+	var panel: DialoguePanel = dialogue_panel if who == player else coop.dialogue_panel
+	if panel:
+		panel.close()
 
 
-func _on_talk_closed() -> void:
-	if _talker and _talker != player:
-		_talker.controls_enabled = true
-	else:
-		_on_menu_closed()
-	_talker = null
-	dialogue_panel.input = player.input
-	hud.hush(false)
+func _on_talk_closed(who: Player) -> void:
+	_on_menu_closed(who)
+	_hud_of(who).hush((journal_panel if who == player else coop.journal_panel).visible)
+
+
+func _hud_of(who: Player) -> Hud:
+	return hud if who == player else coop.hud
 
 
 ## Reported on crossing over, so already being there when a quest asks for it does not count.
@@ -664,33 +708,34 @@ func _evening() -> bool:
 	return DayNight.lamps_lit(sim.hour_of_day())
 
 
-func open_rest() -> void:
+func open_rest(who: Player = null) -> void:
+	who = who if who else player
 	if sim.enemy_near():
-		hud.flash("You cannot rest with enemies about.")
+		_tell(who, "You cannot rest with enemies about.")
 		return
-	_take_controls()
-	rest_menu.open()
+	_take_controls(who)
+	(rest_menu if who == player else coop.rest_menu).open()
 
 
 ## `Use` on the bedroll in the inventory: unroll it here and lie down.
-func _on_bedroll_used() -> void:
-	if sim.bedroll().size() > 0 or not _set_down(sim.lay_bedroll):
-		hud.flash("Your bedroll is already laid out.")
+func _on_bedroll_used(who: Player) -> void:
+	if sim.bedroll_for(who.actor_id).size() > 0 or not _set_down(sim.lay_bedroll_for.bind(who.actor_id), who):
+		_tell(who, "Your bedroll is already laid out.")
 		return
-	inventory_panel.close()
-	sound.cue("pack", player.global_position)
-	hud.flash("You lay out your bedroll.")
+	(inventory_panel if who == player else coop.inventory_panel).close()
+	sound.cue("pack", who.global_position)
+	_tell(who, "You lay out your bedroll.")
 	_sync_world()
-	open_rest()
+	open_rest(who)
 
 
-func _on_roll_up() -> void:
-	if sim.roll_up_bedroll():
-		sound.cue("pack", player.global_position)
-		hud.flash("You roll up your bedroll.")
+func _on_roll_up(who: Player) -> void:
+	if sim.roll_up_bedroll_for(who.actor_id):
+		sound.cue("pack", who.global_position)
+		_tell(who, "You roll up your bedroll.")
 		_sync_world()
 	else:
-		hud.flash("No room for your bedroll.")
+		_tell(who, "No room for your bedroll.")
 
 
 ## Runs `action`, which leaves something where the player is, with the sim taking him to be on the
@@ -708,30 +753,39 @@ func _set_down(action: Callable, who: Player = null) -> bool:
 	return done
 
 
-## For a menu: the player stands and the mouse is free, while the world carries on.
-func _take_controls() -> void:
-	player.controls_enabled = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+## For a menu: that player stands, while the world and their partner carry on. P1 alone has a
+## mouse to free.
+func _take_controls(who: Player = null) -> void:
+	who = who if who else player
+	who.controls_enabled = false
+	if who == player:
+		# On the couch the pointer stays out of the picture.
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if coop.second and Glyphs.uses_pad(player.input) else Input.MOUSE_MODE_VISIBLE
 
 
-func _on_menu_closed() -> void:
-	player.controls_enabled = true
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+func _on_menu_closed(who: Player = null) -> void:
+	who = who if who else player
+	who.controls_enabled = true
+	if who == player:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func _on_rested(sleep: int, guard: int, repair: int) -> void:
-	var r := sim.rest(sleep, guard, repair, rest_menu.danger)
+func _on_rested(sleep: int, guard: int, repair: int, who: Player = null) -> void:
+	who = who if who else player
+	var r := sim.rest(sleep, guard, repair, (rest_menu if who == player else coop.rest_menu).danger)
+	var text := "You rest %d hours." % r[0]
 	match r[1]:
 		1:
 			var angle := randf() * TAU
-			spawn_bandit(ambush_spot(player.global_position, angle), true)
-			hud.flash("Ambushed after %d hours." % r[0])
+			spawn_bandit(ambush_spot(who.global_position, angle), true)
+			text = "Ambushed after %d hours." % r[0]
 		2:
-			hud.flash("You cannot rest with enemies about.")
+			text = "You cannot rest with enemies about."
 		3:
-			hud.flash("The cold wakes you after %d hours." % r[0])
-		_:
-			hud.flash("You rest %d hours." % r[0])
+			text = "The cold wakes you after %d hours." % r[0]
+	# The hours pass for both, so both are told.
+	hud.flash(text)
+	coop.flash(text)
 
 
 ## A place about AMBUSH_RANGE from `around`, turning from `angle`, where a man can stand: on dry

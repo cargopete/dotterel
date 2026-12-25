@@ -8,11 +8,18 @@ const DIVIDER := 4
 const SLIDE_TIME := 0.4
 
 var sound: Soundscape
+## One view above the other instead of side by side.
+var stacked := false:
+	set(value):
+		stacked = value
+		if _box:
+			_box.vertical = value
 
 var _backdrop: ColorRect
 var _views: Array[SubViewportContainer] = []
 var _players: Array[Player] = [null, null]
 var _split := false
+var _box: BoxContainer
 ## How far the second view has slid in: 0 is one player, 1 is half the screen.
 var _slide := 0.0
 ## The second player that `--split-debug` makes, to be freed again.
@@ -28,7 +35,9 @@ func _ready() -> void:
 	_backdrop = ColorRect.new()
 	_backdrop.color = Color.BLACK
 	_fill(_backdrop)
-	var box := HBoxContainer.new()
+	var box := BoxContainer.new()
+	_box = box
+	box.vertical = stacked
 	box.name = "SplitBox"
 	box.add_theme_constant_override("separation", DIVIDER)
 	_fill(box)
@@ -149,11 +158,12 @@ func _fill(control: Control) -> void:
 	add_child(control)
 
 
-func _make_view(box: HBoxContainer, view_name: String) -> SubViewportContainer:
+func _make_view(box: BoxContainer, view_name: String) -> SubViewportContainer:
 	var container := SubViewportContainer.new()
 	container.name = view_name
 	container.stretch = true
 	container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	container.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var root := get_tree().root
 	var viewport := SubViewport.new()

@@ -11,7 +11,11 @@ signal pack_drop_requested
 signal bedroll_requested
 
 var sim: SimWorld
+## Whose pockets and pack these are.
+var player: Player
 var input := PlayerInput.new()
+var screen: SplitScreen
+var focus: PadFocus
 ## Returns false while something else has the controls.
 var can_open: Callable
 ## Runs a throw with whatever it leaves put on the ground.
@@ -34,7 +38,7 @@ func _ready() -> void:
 	back.set_content_margin_all(16)
 	back.set_corner_radius_all(6)
 	panel.add_theme_stylebox_override("panel", back)
-	add_child(panel)
+	HalfRoot.on(self, screen, input.slot).add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	panel.add_child(box)
@@ -46,6 +50,8 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(520, 380)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	if input.slot != 0:
+		scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(scroll)
 	_rows = VBoxContainer.new()
 	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -55,13 +61,18 @@ func _ready() -> void:
 	box.add_child(buttons)
 	_pack_button = _button(buttons, "Drop backpack", func(): pack_drop_requested.emit())
 	_button(buttons, "Close", close)
+	focus = PadFocus.new(box, scroll)
+	focus.input = input
 	hide()
 
 
 func _input(event: InputEvent) -> void:
 	# Ahead of the GUI, which would otherwise keep Tab for moving focus.
 	if visible:
-		if input.event_pressed(event, "inventory") or input.is_cancel(event):
+		# First, as D-pad up moves here and does not close.
+		if focus.handle(event):
+			get_viewport().set_input_as_handled()
+		elif input.event_pressed(event, "inventory") or input.is_cancel(event):
 			get_viewport().set_input_as_handled()
 			close()
 	elif input.event_pressed(event, "inventory") and can_open.call():
@@ -69,9 +80,15 @@ func _input(event: InputEvent) -> void:
 		open()
 
 
+func _process(delta: float) -> void:
+	if visible:
+		focus.tick(delta)
+
+
 func open() -> void:
 	show()
 	refresh()
+	focus.reset()
 	opened.emit()
 
 
@@ -83,25 +100,26 @@ func close() -> void:
 
 
 func refresh() -> void:
-	var carry := sim.carry()
+	var carry := sim.carry_for(player.actor_id)
 	_weight.text = "%.1f / %.1f kg%s" % [carry[0], carry[1], "   Overloaded: you move slowly" if carry[0] > carry[1] + 0.001 else ""]
 	_bar.set_values(minf(carry[0] / carry[1], 1.0))
 	for child in _rows.get_children():
 		_rows.remove_child(child)
 		child.queue_free()
 	_section("Pockets", false)
-	var lying := sim.dropped_pack().size() > 0
+	var lying := sim.dropped_pack_for(player.actor_id).size() > 0
 	if lying:
 		_label(_rows, "Backpack: on the ground", 18)
 	else:
 		_section("Backpack", true)
 	_pack_button.disabled = lying
+	focus.restore()
 
 
 func _section(title: String, from_pack: bool) -> void:
-	var held := sim.container_carry(from_pack)
+	var held := sim.container_carry_for(player.actor_id, from_pack)
 	_label(_rows, "%s   %.1f / %.1f kg" % [title, held[0], held[1]], 18)
-	var stacks: Array = sim.stacks(from_pack)
+	var stacks: Array = sim.stacks_for(player.actor_id, from_pack)
 	if stacks.is_empty():
 		_label(_rows, "empty", 14)
 	for stack: Dictionary in stacks:
@@ -119,14 +137,14 @@ func _section(title: String, from_pack: bool) -> void:
 
 
 func _use(from_pack: bool, item: String) -> void:
-	var result := sim.eat_from(from_pack, item)
+	var result := sim.eat_from_for(player.actor_id, from_pack, item)
 	if result != "":
 		used.emit(item, result)
 	refresh()
 
 
 func _throw(from_pack: bool, item: String) -> void:
-	if set_down.call(sim.drop_item.bind(from_pack, item, 1)):
+	if set_down.call(sim.drop_item_for.bind(player.actor_id, from_pack, item, 1)):
 		thrown.emit(item)
 	refresh()
 
@@ -144,6 +162,9 @@ func _button(parent: Node, text: String, action: Callable) -> Button:
 	b.text = text
 	# Keys stay with the game: Space or Tab must not press whatever was clicked last.
 	b.focus_mode = Control.FOCUS_NONE
+	# The mouse is P1's: it presses nothing of P2's.
+	if input.slot != 0:
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.pressed.connect(action)
 	parent.add_child(b)
 	return b
