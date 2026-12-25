@@ -471,6 +471,8 @@ func _check_reconnect() -> void:
 ## One player with a second pad lying idle: a dropout waits for that player's pad.
 func _check_spare_dropout() -> void:
 	_main.router.sources.erase(_p2)
+	# The router alone here; joining for real is in coop_join.gd.
+	_main.router.join_requested.disconnect(_main.coop.join)
 	await _reset()
 	var spare := 5
 	var joins: Array[int] = []
