@@ -1,0 +1,26 @@
+name: Restore executable bit
+
+on:
+  push:
+    branches: [land/9-pads]
+
+permissions:
+  contents: write
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore executable bits
+        run: |
+          chmod +x tools/check.sh tools/couch.sh "tools/Dotterel Couch.command" godot/tests/soak_coop/run.sh
+          git config user.name "Petko Pavlovski"
+          git config user.email "cargopete@users.noreply.github.com"
+          git add tools/check.sh tools/couch.sh "tools/Dotterel Couch.command" godot/tests/soak_coop/run.sh
+          if git diff --cached --quiet; then
+            echo "already executable"
+          else
+            git commit -m "Restore executable bits on couch and soak scripts"
+            git push
+          fi
