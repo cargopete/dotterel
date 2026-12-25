@@ -1,5 +1,5 @@
 extends SceneTree
-## What a death leaves (#55): the pouch beside the body, its glint and prompt, the toast and sound,
+## What a death leaves (#55): the pouch beside the body, its glint, name and HUD prompt, the toast and sound,
 ## who gets it, saving it, and a full player still reaching quest things past it.
 ##   godot --headless --fixed-fps 60 -s res://tests/loot_drops.gd
 
@@ -88,8 +88,7 @@ func _run() -> void:
 
 	await _check_drop_and_pick_up()
 	await _check_save()
-	await _check_second_player()
-	await _check_full_at_the_chest(_sim.players()[1])
+	await _check_full_at_the_chest(_sim.add_player("Player 2"))
 
 	print("%d failure(s)" % _failures)
 	quit(1 if _failures > 0 else 0)
@@ -106,9 +105,10 @@ func _check_drop_and_pick_up() -> void:
 	var size := pouch.glint.scale.x
 	await create_timer(0.3).timeout
 	_check(not is_equal_approx(pouch.glint.scale.x, size), "and the glint moves")
-	_check(not pouch.prompt.visible, "no prompt from 5 m off")
+	_check(pouch.tag.text == "Loot" and pouch.tag.no_depth_test, "it is named, and seen past your own body")
+	_check(not _main.prompt().contains("loot"), "no prompt from 5 m off")
 	await _stand_at(Vector3(4, 0, 5.2))
-	_check(pouch.prompt.visible and pouch.prompt.text == "E  Loot", "in reach it asks: %s" % pouch.prompt.text)
+	_check(_main.prompt() == "E   loot the bag", "in reach it asks: %s" % _main.prompt())
 	var rations: int = _count("ration")
 	var coin := _sim.coin()
 	_sounds.clear()
@@ -145,21 +145,9 @@ func _check_save() -> void:
 	await _frames(5)
 	_check(_sim.bag_ids() == ids and _sim.bag_position(ids[0]) == at and _main._bag_nodes.size() == 1, "the bag is back where it was")
 	await _stand_at(Vector3(4, 0, 5.2))
-	_check(_pouch().prompt.visible, "with its prompt")
+	_check(_main.prompt() == "E   loot the bag", "with its prompt")
 	await _press_interact()
 	_check(_toast() == first, "holding the same things: %s" % _toast())
-
-
-func _check_second_player() -> void:
-	var p2: int = _sim.add_player("Player 2")
-	await _stand_at(Vector3(4, 0, 9))
-	await _kill_at(Vector3(4, 0, 4))
-	_sim.set_position(p2, _sim.bag_position(_sim.bag_ids()[0]))
-	var mine: float = _sim.carry()[0]
-	var theirs: float = _sim.carry_for(p2)[0]
-	_check(_main.loot_bag(_sim.bag_ids()[0], p2), "P2 loots it")
-	_check(_sim.carry_for(p2)[0] > theirs + 2.199 and is_equal_approx(_sim.carry()[0], mine), "into P2's load, not P1's")
-	_sim.set_position(p2, Vector3(60, 1, 60))
 
 
 func _check_full_at_the_chest(p2: int) -> void:
@@ -185,3 +173,27 @@ func _check_full_at_the_chest(p2: int) -> void:
 	_check(_sim.drop_item(false, "ration", 2), "making room")
 	await _frames(5)
 	_check(_count("tally book") == 1, "brings the book")
+	await _check_coin_past_a_full_pack()
+
+
+## Coin weighs nothing, so a full player still gets it, and the prompt says so.
+func _check_coin_past_a_full_pack() -> void:
+	await _stand_at(Vector3(4, 0, 9))
+	await _kill_at(Vector3(4, 0, 4))
+	# Something else in reach but farther off than the bag, which a full player would be offered
+	# if the coin did not count.
+	await _stand_at(Vector3(4, 0, 6.8))
+	_check(_sim.build_fire(), "a fire is built past it")
+	await _stand_at(Vector3(4, 0, 5.2))
+	var pickup := 2000
+	while _sim.pick_up(pickup, "herbs"):
+		pickup += 1
+	while _sim.pick_up(pickup, "berries"):
+		pickup += 1
+	var carry: PackedFloat32Array = _sim.carry()
+	var bag := _sim.bag_ids()[-1]
+	_check(_sim.bag_coin(bag) > 0, "the bag holds coin")
+	_check(_main.prompt() == "E   loot the bag", "a full player is offered it: %s (%.1f of %.1f)" % [_main.prompt(), carry[0], carry[1]])
+	var coin := _sim.coin()
+	await _press_interact()
+	_check(_sim.coin() > coin and _sim.bag_ids().has(bag) and _toast().ends_with("No room for the rest."), "and takes the coin: %s" % _toast())

@@ -86,3 +86,42 @@ fn a_bag_saved_before_coin_loads_with_none() {
     assert_eq!(loaded.loot[&bag].coin, 0);
     assert_eq!(loaded.loot[&bag].contents, sim.loot[&bag].contents);
 }
+
+/// A bag as a build from before loot tables wrote one: no coin field.
+const OLD_BAG: &str = "loot: {900: (position: (4.0, 0.0, 4.0), contents: (items: {Ration: 2}))},";
+
+#[test]
+fn old_saves_with_a_bag_on_the_ground_load_and_loot() {
+    // A V1 save has nowhere to keep a bag, so only V2 and V3 can hold one.
+    for (version, text) in [
+        ("V2", include_str!("../fixtures/saves/main-f5fdd79.ron")),
+        ("V3", include_str!("../fixtures/saves/coop-v3.ron")),
+    ] {
+        assert!(text.starts_with(version) && text.contains("loot: {},"));
+        let mut sim = save::from_str(&text.replace("loot: {},", OLD_BAG)).unwrap();
+        assert_eq!(sim.loot[&900].coin, 0, "{version}");
+        let p2 = sim.add_player("Player 2");
+        sim.actors.get_mut(&p2).unwrap().position = sim.loot[&900].position;
+        let held = sim.players[1].inventory.count(ItemId::Ration);
+        let coin = sim.journal.coin;
+        assert_eq!(
+            sim.loot_bag_for(p2, 900),
+            [(ItemId::Ration, 2)],
+            "{version}"
+        );
+        assert_eq!(sim.players[1].inventory.count(ItemId::Ration), held + 2);
+        assert_eq!(sim.journal.coin, coin);
+        assert!(sim.loot.is_empty());
+    }
+}
+
+#[test]
+fn a_v1_save_drops_and_keeps_a_bag_once_loaded() {
+    let mut sim = save::from_str(include_str!("../fixtures/saves/v1-0ca6270.ron")).unwrap();
+    assert!(sim.loot.is_empty());
+    let bandit = sim.spawn(ActorKind::Bandit);
+    sim.apply_hit(bandit, 999.0, 0.0);
+    assert_eq!(sim.loot.len(), 1);
+    let loaded = save::from_str(&save::to_string(&sim).unwrap()).unwrap();
+    assert_eq!(loaded.loot, sim.loot);
+}

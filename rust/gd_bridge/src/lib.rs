@@ -401,6 +401,15 @@ impl SimWorld {
         self.sim.loot.keys().map(|i| i64::from(*i)).collect()
     }
 
+    /// Coin in a bag. It weighs nothing, so even a full player can take it.
+    #[func]
+    fn bag_coin(&self, bag: i64) -> i64 {
+        u32::try_from(bag)
+            .ok()
+            .and_then(|bag| self.sim.loot.get(&bag))
+            .map_or(0, |b| b.coin.into())
+    }
+
     #[func]
     fn bag_position(&self, bag: i64) -> Vector3 {
         u32::try_from(bag)

@@ -552,7 +552,8 @@ func prompt(who: Player = null) -> String:
 	var carry := sim.carry_for(who.actor_id)
 	if carry[0] + 0.001 >= carry[1]:
 		for choice: Array in choices:
-			if choice[1] in ["chest", "talk", "cook", "rest"]:
+			# Coin weighs nothing, so a bag holding some still gives.
+			if choice[1] in ["chest", "talk", "cook", "rest"] or (choice[1] == "bag" and sim.bag_coin(choice[2]) > 0):
 				at = choice
 				break
 	match at[1]:

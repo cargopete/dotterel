@@ -571,7 +571,7 @@ func _check_bags_and_packs() -> void:
 	_check(_sim.bag_ids().size() == 1, "a bag lies by P2")
 	await _tap(1, JOY_BUTTON_Y)
 	await _frames(5)
-	_check(_sim.bag_ids().is_empty() and _main.coop.message_text() == "You take 2 ration." and _sim.stacks(false) + _sim.stacks(true) == p1_stacks, "P2 loots it: %s" % _main.coop.message_text())
+	_check(_sim.bag_ids().is_empty() and _main.coop.message_text() == "Looted: 2 ration." and _sim.stacks(false) + _sim.stacks(true) == p1_stacks, "P2 loots it: %s" % _main.coop.message_text())
 	await _button(1, JOY_BUTTON_RIGHT_SHOULDER, true)
 	await _tap(1, JOY_BUTTON_Y)
 	await _button(1, JOY_BUTTON_RIGHT_SHOULDER, false)
