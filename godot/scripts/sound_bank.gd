@@ -33,6 +33,20 @@ static func make() -> Dictionary[String, AudioStreamWAV]:
 		"windup": _wav(_mix(
 			_shape(_tone(0.45, 80, 150, 7), 0.3, 1.0), 1.0,
 			_shape(_noise(rng, 0.45, 300, 700, 1800), 0.3, 1.0), 0.5)),
+		# A dull knock of blade on blade.
+		"block": _wav(_mix(
+			_shape(_noise(rng, 0.09, 300, 2600, 900), 0.001, 3.0), 1.0,
+			_shape(_tone(0.18, 330, 290, 3), 0.001, 3.0), 0.8)),
+		# Bright, and it rings on.
+		"parry": _wav(_parry(rng)),
+		"guard_break": _wav(_guard_break(rng)),
+		# Longer than the other wind-up, starting lower and climbing further, with a shudder.
+		"overhead": _wav(_overhead(rng)),
+		"jump": _wav(_mix(
+			_shape(_noise(rng, 0.18, 350, 700, 3000), 0.06, 1.5), 1.0,
+			_shape(_tone(0.12, 130, 230), 0.02, 1.5), 0.5)),
+		# Two feet, not quite together.
+		"land": _wav(_land(rng)),
 		"pickup": _wav(_mix(
 			_shape(_tone(0.1, 540, 500, 2), 0.001, 3.0), 1.0,
 			_shape(_noise(rng, 0.05, 400, 4000, 1500), 0.001, 2.0), 0.5)),
@@ -93,6 +107,47 @@ static func _add_at(out: PackedFloat32Array, samples: PackedFloat32Array, at_s: 
 	var start := int(at_s * RATE)
 	for i in mini(samples.size(), out.size() - start):
 		out[start + i] += samples[i] * gain
+
+
+static func _parry(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(int(0.6 * RATE))
+	_add_at(out, _shape(_noise(rng, 0.04, 1500, 8000, 4000), 0.0005, 2.0), 0.0, 0.7)
+	# Partials that are not whole multiples of one another: struck steel rather than a note.
+	for partial: Vector2 in [Vector2(1250, 1.0), Vector2(2090, 0.7), Vector2(3370, 0.5), Vector2(4610, 0.3)]:
+		_add_at(out, _shape(_tone(0.6, partial.x, partial.x * 0.99), 0.001, 3.0), 0.0, partial.y)
+	return out
+
+
+## A crack, then the blade knocked rattling aside as the tone drops away.
+static func _guard_break(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(int(0.55 * RATE))
+	_add_at(out, _shape(_noise(rng, 0.1, 200, 7000, 1500), 0.001, 2.0), 0.0)
+	_add_at(out, _shape(_tone(0.5, 260, 60, 5), 0.002, 1.5), 0.02, 0.8)
+	for at: float in [0.13, 0.21, 0.27]:
+		_add_at(out, _shape(_noise(rng, 0.05, 600, 4000, 2000), 0.001, 2.0), at, 0.6)
+	return out
+
+
+static func _overhead(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var out := _mix(
+		_shape(_tone(0.8, 55, 210, 10), 0.6, 1.0), 1.0,
+		_shape(_noise(rng, 0.8, 150, 300, 2400), 0.6, 1.0), 0.4)
+	for i in out.size():
+		out[i] *= 0.6 + 0.4 * sin(TAU * 14.0 * i / RATE)
+	return out
+
+
+static func _land(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(int(0.24 * RATE))
+	var thud := _mix(
+		_shape(_noise(rng, 0.17, 40, 900, 200), 0.002, 2.5), 1.0,
+		_shape(_tone(0.15, 115, 48), 0.003, 2.0), 0.8)
+	_add_at(out, thud, 0.0)
+	_add_at(out, thud, 0.055, 0.6)
+	return out
 
 
 ## A short run of thin, falling and rising notes.

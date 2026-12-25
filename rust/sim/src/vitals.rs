@@ -5,6 +5,8 @@ pub const STAMINA_BURN_FRACTION: f32 = 0.03;
 pub const THIRST_BURN_MULTIPLIER: f32 = 3.0;
 const STAMINA_REGEN_PER_S: f32 = 20.0;
 const STAMINA_REGEN_DELAY_S: f32 = 0.8;
+/// Once stamina is emptied, sprinting is refused until this fraction of the cap is back.
+pub const SPRINT_RECOVER_FRACTION: f32 = 0.25;
 
 /// A resource whose usable maximum is `max - burnt`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -56,6 +58,9 @@ pub struct Vitals {
     pub mana: Pool,
     #[serde(skip)]
     since_spend: f32,
+    /// Not saved: a load at empty stamina is winded again on the first sprint.
+    #[serde(skip)]
+    winded: bool,
 }
 
 impl Vitals {
@@ -65,6 +70,7 @@ impl Vitals {
             stamina: Pool::full(stamina),
             mana: Pool::full(mana),
             since_spend: STAMINA_REGEN_DELAY_S,
+            winded: false,
         }
     }
 
@@ -77,7 +83,15 @@ impl Vitals {
         self.stamina
             .burn(amount * STAMINA_BURN_FRACTION * burn_multiplier);
         self.since_spend = 0.0;
+        self.winded |= self.stamina.current <= 0.0;
         true
+    }
+
+    /// Sprinting, unlike a single blow or dodge, stays refused for a while after exhaustion.
+    /// Without that, a held sprint key flickers between running and walking as stamina trickles back.
+    pub fn sprint(&mut self, amount: f32, burn_multiplier: f32) -> bool {
+        self.winded |= self.stamina.current <= 0.0;
+        !self.winded && self.spend_stamina(amount, burn_multiplier)
     }
 
     pub fn take_damage(&mut self, amount: f32) {
@@ -92,6 +106,9 @@ impl Vitals {
         self.since_spend += dt;
         if self.since_spend >= STAMINA_REGEN_DELAY_S {
             self.stamina.restore(STAMINA_REGEN_PER_S * regen_mult * dt);
+        }
+        if self.stamina.current >= self.stamina.cap() * SPRINT_RECOVER_FRACTION {
+            self.winded = false;
         }
     }
 }
@@ -133,6 +150,28 @@ mod tests {
         let mut v = Vitals::new(100.0, 10.0, 0.0);
         assert!(v.spend_stamina(25.0, 1.0));
         assert!(!v.spend_stamina(1.0, 1.0));
+    }
+
+    #[test]
+    fn exhaustion_locks_sprint_until_a_quarter_is_back() {
+        let mut v = Vitals::new(100.0, 10.0, 0.0);
+        assert!(v.sprint(25.0, 1.0));
+        assert!(!v.sprint(0.1, 1.0));
+        v.tick(0.9, 1.0 / 18.0);
+        // A trickle is back: enough for a blow, not for running.
+        assert!(v.stamina.current > 0.0 && v.stamina.current < v.stamina.cap() * 0.25);
+        assert!(!v.sprint(0.1, 1.0));
+        v.tick(0.5, 1.0);
+        assert!(v.sprint(0.1, 1.0));
+    }
+
+    #[test]
+    fn any_spend_that_empties_stamina_winds() {
+        let mut v = Vitals::new(100.0, 10.0, 0.0);
+        assert!(v.spend_stamina(25.0, 1.0));
+        v.tick(0.9, 1.0 / 18.0);
+        assert!(!v.sprint(0.1, 1.0));
+        assert!(v.spend_stamina(0.1, 1.0), "only sprinting is locked");
     }
 
     proptest! {

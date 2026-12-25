@@ -164,6 +164,31 @@ impl Sim {
         true
     }
 
+    /// Saves made before the bedroll have none laid, carried or lying in a bag, and there is no
+    /// other way to get one. A party that has one anywhere gets no second one; else P1 gets it.
+    pub(crate) fn ensure_bedroll(&mut self) {
+        let in_a_bag = self
+            .loot
+            .values()
+            .any(|b| b.contents.count(ItemId::Bedroll) > 0);
+        // A dropped pack counts too, though `Inventory::count` leaves it out.
+        let held = self.players.iter().any(|c| {
+            c.bedroll.is_some()
+                || c.inventory.pouch.count(ItemId::Bedroll) > 0
+                || c.inventory
+                    .pack
+                    .as_ref()
+                    .is_some_and(|p| p.contents.count(ItemId::Bedroll) > 0)
+        });
+        if !in_a_bag && !held {
+            // With no room at all it goes in the pouch regardless.
+            let inventory = &mut self.players[0].inventory;
+            if !inventory.add(ItemId::Bedroll, 1) {
+                inventory.pouch.add(ItemId::Bedroll, 1);
+            }
+        }
+    }
+
     /// Whether a living bandit is close to anyone who is standing.
     pub fn enemy_near(&self) -> bool {
         self.standing().any(|i| {

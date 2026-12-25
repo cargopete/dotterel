@@ -207,4 +207,11 @@ func _check_complete() -> void:
 	_player.hurt.emit("hit")
 	await _frames(2)
 	_check(not _journal.visible and _player.controls_enabled, "a blow closes the journal")
+
+	# Cold and hunger kill with no blow: the journal must shut as he drops, not as he wakes.
+	await _key(KEY_J)
+	_check(_journal.visible, "J opens it again")
+	_sim.apply_hit(_player.actor_id, 1000.0, 0.0)
+	await _frames(2)
+	_check(not _sim.is_alive(_player.actor_id) and not _journal.visible, "dying with no blow shuts the journal at once")
 	_finished += 1

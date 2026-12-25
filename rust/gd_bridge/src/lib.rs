@@ -1,8 +1,9 @@
 use godot::prelude::*;
 use sim::attacks::{self, AttackId};
 use sim::combat::{Defence, GUARD_MAX};
+use sim::food::Eaten;
 use sim::food::recipes;
-use sim::inventory::{ItemId, item};
+use sim::inventory::{ItemId, POUCH_CAPACITY, item};
 use sim::quest::Event;
 use sim::rest::{INN_BED, Interrupt, RestPlan};
 use sim::temperature::WARMTH_MAX;
@@ -63,6 +64,14 @@ fn outcome_str(o: Option<HitOutcome>) -> GString {
         None => GString::new(),
         Some(o) if o.dead => GString::from(&format!("{}+dead", o.reaction.as_str())),
         Some(o) => o.reaction.as_str().into(),
+    }
+}
+
+fn eaten_text(eaten: Option<Eaten>) -> GString {
+    match eaten {
+        None => GString::new(),
+        Some(e) if e.sick => GString::from(&format!("{}+sick", e.freshness.as_str())),
+        Some(e) => e.freshness.as_str().into(),
     }
 }
 
@@ -128,8 +137,24 @@ impl SimWorld {
     }
 
     #[func]
+    fn despawn(&mut self, actor: i64) {
+        self.sim.despawn(id(actor));
+    }
+
+    #[func]
+    fn seed_rng(&mut self, seed: i64) {
+        self.sim.seed_rng(seed.cast_unsigned());
+    }
+
+    #[func]
     fn spend_stamina(&mut self, actor: i64, amount: f32) -> bool {
         self.sim.spend_stamina(id(actor), amount)
+    }
+
+    /// One step of sprinting; false means walk until stamina has recovered.
+    #[func]
+    fn sprint(&mut self, actor: i64, amount: f32) -> bool {
+        self.sim.sprint(id(actor), amount)
     }
 
     /// Returns "flinch", "stagger", "knockdown", the same with "+dead", or "" if nothing happened.
@@ -197,11 +222,13 @@ impl SimWorld {
 
     #[func]
     fn eat_for(&mut self, player: i64, item: GString) -> GString {
-        match item_id(&item).and_then(|i| self.sim.eat_for(id(player), i)) {
-            None => GString::new(),
-            Some(e) if e.sick => GString::from(&format!("{}+sick", e.freshness.as_str())),
-            Some(e) => e.freshness.as_str().into(),
-        }
+        eaten_text(item_id(&item).and_then(|i| self.sim.eat_for(id(player), i)))
+    }
+
+    /// `eat` from the pockets or the worn pack only, for P1's inventory panel.
+    #[func]
+    fn eat_from(&mut self, from_pack: bool, item: GString) -> GString {
+        eaten_text(item_id(&item).and_then(|i| self.sim.eat_from(from_pack, i)))
     }
 
     /// The best thing to eat that has not spoiled, or "".
@@ -404,6 +431,20 @@ impl SimWorld {
             .collect()
     }
 
+    /// [weight, capacity] of the pouch, or of the pack if it is worn (zeros if not).
+    #[func]
+    fn container_carry(&self, from_pack: bool) -> PackedFloat32Array {
+        let inv = &self.sim.inventory;
+        let (weight, capacity) = if from_pack {
+            inv.worn().map_or((0.0, 0.0), |p| {
+                (p.contents.weight(), inv.capacity() - POUCH_CAPACITY)
+            })
+        } else {
+            (inv.pouch.weight(), POUCH_CAPACITY)
+        };
+        [weight, capacity].into_iter().collect()
+    }
+
     #[func]
     fn pick_up(&mut self, pickup: i64, item: GString) -> bool {
         self.pick_up_for(self.p1(), pickup, item)
@@ -420,6 +461,19 @@ impl SimWorld {
     #[func]
     fn is_taken(&self, pickup: i64) -> bool {
         u32::try_from(pickup).is_ok_and(|p| self.sim.taken.contains(&p))
+    }
+
+    /// Carried, in a dropped pack, or lying in a bag.
+    #[func]
+    fn owned(&self, item: GString) -> i64 {
+        item_id(&item).map_or(0, |i| i64::from(self.sim.owned(i)))
+    }
+
+    #[func]
+    fn restore_pickup(&mut self, pickup: i64) {
+        if let Ok(pickup) = u32::try_from(pickup) {
+            self.sim.restore_pickup(pickup);
+        }
     }
 
     #[func]
@@ -688,6 +742,11 @@ impl SimWorld {
         self.sim
             .thermal_for(id(player))
             .map_or_else(GString::new, |t| t.as_str().into())
+    }
+
+    #[func]
+    fn sleep_thermal(&self) -> GString {
+        self.sim.sleep_thermal().as_str().into()
     }
 
     /// Body warmth, 0.0 to 1.0.

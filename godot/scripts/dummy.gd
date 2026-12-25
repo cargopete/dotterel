@@ -1,15 +1,12 @@
 class_name Dummy
 extends StaticBody3D
 
-const BASE_COLOUR := Color(1.0, 1.0, 1.0)
-
 var sim: SimWorld
 var actor_id := 0
 var last_result := ""
 
 var _visual: Node3D
 var _label: Label3D
-var _mat: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -27,11 +24,6 @@ func _ready() -> void:
 	add_child(_visual)
 	var model: Node3D = load("res://scenes/characters/monk.tscn").instantiate()
 	_visual.add_child(model)
-	var meshes := model.find_children("*", "MeshInstance3D", true, false)
-	_mat = (meshes[0] as MeshInstance3D).mesh.surface_get_material(0).duplicate()
-	for mi: MeshInstance3D in meshes:
-		mi.material_override = _mat
-	_mat.albedo_color = BASE_COLOUR
 
 	_label = Label3D.new()
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -43,8 +35,7 @@ func _ready() -> void:
 func on_struck(result: String) -> void:
 	last_result = result
 	_label.text = result
-	_mat.albedo_color = Color.WHITE
-	create_tween().tween_property(_mat, "albedo_color", BASE_COLOUR, 0.25)
+	HitSpark.flash(_visual)
 	match result.get_slice("+", 0):
 		"stagger":
 			var tw := create_tween()
@@ -56,7 +47,18 @@ func on_struck(result: String) -> void:
 			tw.tween_interval(1.2)
 			tw.tween_property(_visual, "rotation:x", 0.0, 0.4)
 	if result.ends_with("+dead"):
-		get_tree().create_timer(3.0).timeout.connect(_respawn)
+		_respawn_later()
+
+
+## A save keeps the dummy's health but not the timer that stands it up again.
+func after_load() -> void:
+	_label.text = ""
+	if not sim.is_alive(actor_id):
+		_respawn_later()
+
+
+func _respawn_later() -> void:
+	get_tree().create_timer(3.0).timeout.connect(_respawn)
 
 
 func _respawn() -> void:

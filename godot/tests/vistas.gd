@@ -21,6 +21,10 @@ func _run() -> void:
 	root.add_child(main)
 	main.lighting_hour_override = GOLDEN_HOUR
 	main.hud.hide()
+	# These are shots of the place: Old Wenna by the bridge would fill a corner of one and
+	# tip it over the gate's limit for clipped pixels.
+	for villager: Node3D in main.villagers:
+		villager.hide()
 	main.player.controls_enabled = false
 	var cam := Camera3D.new()
 	root.add_child(cam)

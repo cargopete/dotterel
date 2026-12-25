@@ -3,7 +3,19 @@
 [ext_resource type="ArrayMesh" path="res://assets/landmarks/stone_bridge.res" id="1_pm027"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_x8f6h"]
-size = Vector3(3.6, 0.4, 14.6)
+size = Vector3(3.6, 0.2, 14.6)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_jun8l"]
+size = Vector3(0.48999995, 0.9, 14.6)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_gtwk1"]
+size = Vector3(0.48999995, 0.9, 14.6)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_qvhxg"]
+size = Vector3(0.48999995, 4, 14.6)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_weye7"]
+size = Vector3(0.48999995, 4, 14.6)
 
 [node name="StoneBridge" type="Node3D" unique_id=502266171]
 
@@ -22,5 +34,25 @@ mesh = ExtResource("1_pm027")
 [node name="Collider" type="StaticBody3D" parent="." unique_id=1272533279]
 
 [node name="@CollisionShape3D@125" type="CollisionShape3D" parent="Collider" unique_id=1208785303]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
 shape = SubResource("BoxShape3D_x8f6h")
+
+[node name="@CollisionShape3D@134" type="CollisionShape3D" parent="Collider" unique_id=1692603447]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.555, 0.45, 0)
+shape = SubResource("BoxShape3D_jun8l")
+
+[node name="@CollisionShape3D@135" type="CollisionShape3D" parent="Collider" unique_id=164478127]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.555, 0.45, 0)
+shape = SubResource("BoxShape3D_gtwk1")
+
+[node name="JumpGuard" type="StaticBody3D" parent="." unique_id=692589153]
+collision_layer = 4
+collision_mask = 0
+
+[node name="@CollisionShape3D@136" type="CollisionShape3D" parent="JumpGuard" unique_id=1918464639]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.555, 2, 0)
+shape = SubResource("BoxShape3D_qvhxg")
+
+[node name="@CollisionShape3D@137" type="CollisionShape3D" parent="JumpGuard" unique_id=1884790651]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.555, 2, 0)
+shape = SubResource("BoxShape3D_weye7")

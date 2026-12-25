@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/terrain.gd" id="4_4c57u"]
 [ext_resource type="PackedScene" path="res://scenes/terrain/water.tscn" id="5_efxa6"]
 [ext_resource type="PackedScene" path="res://scenes/village/village.tscn" id="7_ycdy4"]
+[ext_resource type="NavigationMesh" path="res://scenes/village/navmesh.res" id="8_navm1"]
 
 [sub_resource type="PanoramaSkyMaterial" id="PanoramaSkyMaterial_w48qg"]
 panorama = ExtResource("2_5vw27")
@@ -40,7 +41,8 @@ light_energy = 1.5
 shadow_enabled = true
 shadow_bias = 0.04
 shadow_normal_bias = 1.2
-directional_shadow_max_distance = 110.0
+directional_shadow_mode = 1
+directional_shadow_max_distance = 60.0
 
 [node name="Terrain" type="StaticBody3D" parent="." unique_id=1669899756 instance=ExtResource("3_kek77")]
 script = ExtResource("4_4c57u")
@@ -48,3 +50,6 @@ script = ExtResource("4_4c57u")
 [node name="Water" type="MeshInstance3D" parent="." unique_id=2015838226 instance=ExtResource("5_efxa6")]
 
 [node name="Village" type="Node3D" parent="." unique_id=589812526 instance=ExtResource("7_ycdy4")]
+
+[node name="Navigation" type="NavigationRegion3D" parent="."]
+navigation_mesh = ExtResource("8_navm1")

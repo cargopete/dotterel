@@ -2,8 +2,17 @@
 
 [ext_resource type="ArrayMesh" path="res://assets/props/Bench.res" id="1_mg14d"]
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_gmvbn"]
+size = Vector3(1.1682239, 0.85, 0.50584775)
+
 [node name="Bench" type="Node3D" unique_id=572414897]
 
 [node name="Model" type="MeshInstance3D" parent="." unique_id=649327096]
 transform = Transform3D(0.76504505, 0, 0, 0, 0, -0.76504505, 0, 0.76504505, 0, 0, 0.42587802, 0.00023228761)
 mesh = ExtResource("1_mg14d")
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=262885660]
+
+[node name="@CollisionShape3D@127" type="CollisionShape3D" parent="Collider" unique_id=981017501]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.425, 2.771616e-06)
+shape = SubResource("BoxShape3D_gmvbn")

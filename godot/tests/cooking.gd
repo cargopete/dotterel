@@ -128,7 +128,7 @@ func _run() -> void:
 	_check(_sim.spoiled() == 0, "nothing has spoiled yet")
 	await _wait_hours(12)
 	_check(_sim.spoiled() == 1, "raw meat spoils after a day")
-	_check(_message() == "Some of your food has spoiled.", "and the HUD says so: %s" % _message())
+	_check(_message().ends_with("Some of your food has spoiled."), "and the HUD says so: %s" % _message().replace("\n", " / "))
 
 	var path := "user://cooking.ron"
 	_check(_main.save_game(path) and _main.load_game(path), "save and load")

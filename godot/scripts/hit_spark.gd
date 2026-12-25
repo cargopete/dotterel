@@ -8,6 +8,8 @@ const COLOURS := {
 	"guard_break": Color(1.0, 0.45, 0.1),
 	"parry": Color(0.55, 0.85, 1.0),
 }
+const FLASH_ALPHA := 0.75
+const FLASH_S := 0.25
 
 
 static func burst(parent: Node, at: Vector3, result: String) -> void:
@@ -18,6 +20,25 @@ static func burst(parent: Node, at: Vector3, result: String) -> void:
 	spark.global_position = at
 	spark.finished.connect(spark.queue_free)
 	spark.emitting = true
+
+
+## Washes a struck model pale for a moment. An overlay, so it shows on a textured model and
+## leaves whatever tint the model's own material has.
+static func flash(model: Node3D) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1, 1, 1, FLASH_ALPHA)
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	for mi: MeshInstance3D in meshes:
+		mi.material_overlay = mat
+	var tw := model.create_tween()
+	tw.tween_property(mat, "albedo_color:a", 0.0, FLASH_S)
+	tw.tween_callback(func():
+		# A later blow may have put its own flash on.
+		for mi: MeshInstance3D in meshes:
+			if mi.material_overlay == mat:
+				mi.material_overlay = null)
 
 
 func _setup(colour: Color, big: bool) -> void:
