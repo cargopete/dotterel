@@ -8,9 +8,10 @@ Godot 4.7 with the rules in `rust/sim` and a thin gdext bridge ([why](plan.md)).
 iterate on unattended: scenes are text, builds are quick, headless tests run on Linux.
 
 - **Rules go in `rust/sim`**, with no engine types, tested by `cargo test`. GDScript presents them
-  and reports events; it does not decide rules of its own.
+  and reports events; new rules do not go there. Older exceptions: movement and its stamina costs
+  in `player.gd`, and the bandit's behaviour and odds, with its own RNG, in `bandit.gd`.
 - **`rust/gd_bridge` stays thin**: conversion and `SimWorld` methods, no rules.
-- **The world ticks in the sim**, including vitals, needs, temperature, rest, clock and RNG.
+- **The world ticks in the sim**, including vitals, needs, temperature, rest, clock and its RNG.
 - **Content is data where the sim or a loader can validate it**: `rust/sim/data/*.ron`,
   `godot/data/quests/`, `godot/data/dialogue/`. A bad quest or dialogue file is refused with reasons.
 - **Saves are versioned RON** (`rust/sim/src/save.rs`). Old variants stay and migrate forward. A

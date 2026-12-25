@@ -3,7 +3,8 @@
 ## What it is
 
 Dotterel is an Outward-shaped survival RPG, built for its author to play on his Mac. It is a small
-single-player game, not a product for a market. The setting is Hollin Bridge, a town on the North
+game, not a product for a market. It plays solo today. Two-player split-screen couch co-op on two
+DualSense pads is being built (issues #41 to #49, character customisation in #51). The setting is Hollin Bridge, a town on the North
 Tyne in Avalon, autumn 2091. Taste: Outward, WoW Wrath of the Lich King, Fable 3.
 
 ## Who decides
@@ -19,14 +20,16 @@ is good. Ask when a change alters how the game feels and the notes do not settle
 - **Choices should change outcomes.** Avoiding a fight, winning it and losing it are different
   takes. Defeat moves the story on: you wake, poorer.
 - **Calm and danger are both deliberate.** See [tranquil roaming](design/tranquil-roaming.md).
-- **Scope small.** Finish one place, one fight, one chain before adding a second.
+- **Scope small.** Finish one place, one fight, one chain before adding a second, unless `plan.md`
+  or an open issue asks for the second.
 - **Placeholders before art**, and no spending on either while a mechanic is unproven.
 - **Small and hand-written beats large and generated.**
 
 ## Scope
 
-[plan.md](plan.md) is the stage list and the only statement of what is in scope now. Its "Later"
-section (more regions and enemies) is not a licence to start on them.
+[plan.md](plan.md) is the stage list, and open issues add to it (co-op is in the issues, not yet in
+the plan). Where they differ, the newer issue wins. The plan's "Later" section (more regions and
+enemies) is not a licence to start on them.
 
 The notes in [design/](design/) are research and proposals. Much of what they describe (levels, XP,
 professions, an economy) is not built and is not scheduled unless `plan.md` or an issue says so.
@@ -35,4 +38,5 @@ professions, an economy) is not built and is not scheduled unless `plan.md` or a
 
 [avalon-world.md](design/avalon-world.md) is the world brief: wet, grey-green, small-scale and dry
 in tone. Its header records the author's ruling that the game's Avalon is magical, with the fit to
-canon still open. Do not settle open canon questions yourself; the brief lists them in section 6.
+canon still open. Hollin Bridge and 2091 are settled by the README. Do not settle other canon
+questions yourself; the brief lists them in section 6.

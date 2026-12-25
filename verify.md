@@ -10,7 +10,7 @@ to get through.
 ```sh
 godot --version                  # 4.7.x
 cargo --version
-command -v xvfb-run identify     # two paths
+command -v xvfb-run && command -v identify   # two paths
 df -h /tmp .                     # not full
 ```
 
@@ -36,8 +36,9 @@ Quick feedback. Step 3 is still required.
 | one Godot test (after `check.sh`) | `XDG_DATA_HOME="$PWD/.godot-user" godot --headless --path godot --fixed-fps 60 -s res://tests/loot.gd` | `0 failure(s)`, no `SCRIPT ERROR` |
 | attacks or bandit behaviour (after `check.sh`) | `XDG_DATA_HOME="$PWD/.godot-user" godot --headless --path godot --fixed-fps 60 -s res://tests/fight.gd -- parry 20` | exit 0; compare the outcomes with `main` |
 
-`playthrough.sh` needs the bridge and import that `check.sh` produces. Do not point the one-test
-command at `survival.gd` on a Mac ([why](docs/SECURITY.md#saves)).
+`playthrough.sh` needs the bridge and import that `check.sh` produces. A one-test command has no
+time limit of its own: put `timeout 300` before `godot`. On a Mac, read
+[Saves](docs/SECURITY.md#saves) before running tests from an older branch.
 
 ## 3. Merge gate (what CI runs)
 
@@ -56,16 +57,20 @@ PASS clippy
 PASS bridge
 PASS smoke
 PASS survival
+PASS quest
 PASS vista
 PASS playthrough
 PASS stills
 ```
 
-A gate that lists more steps than this is fine; fewer is not. It takes several minutes. Run it in
-the foreground with a long timeout, or in the background and wait for it.
+A gate that lists more steps than this is fine; fewer is not (a branch cut before the quest chain,
+#33, has no `quest` step: update it from `main`). It takes several minutes. Run it in the
+foreground with a long timeout, or in the background and wait for it. If your issue caps cores, run
+`taskset -c 0-7 tools/gate.sh` with the cap it gives.
 
 On failure, `.godot-user/gate.log` (ignored by git) has the detail. Search it for `^FAIL` and `SCRIPT ERROR`; leaked-object `ERROR`
 lines at exit are noise. A timeout or exit 124 on a loaded machine: check the load, then rerun.
+
 ## 4. Look at the stills
 
 For any change you can see, open the PNGs in `artifacts/vistas/`. Expected: the scene is there and
@@ -75,8 +80,11 @@ the change looks right. They are `scripted` captures; label them so.
 
 Needed only to claim that something feels right. Only the author's Mac can show that:
 
+Back up the save first ([where](docs/SECURITY.md#saves)): F5 in the game writes it.
+
 ```sh
 cargo build -p gd_bridge
+godot --headless --path godot --import   # a fresh clone does not start without this
 godot --path godot
 ```
 
@@ -85,5 +93,12 @@ If you have not played it there, write "Mac playtest: not done" in the PR. Never
 ## 6. Pull request
 
 Paste the step 3 output into the PR body, with the commit it ran on. List any step skipped and why.
-Label claims measured, inferred or guessed. After pushing, check that the `Merge gate` workflow is
-green on the PR.
+Label claims measured, inferred or guessed. No attribution lines and no em dashes (see
+[CLAUDE.md](CLAUDE.md)). After pushing, check that the `Merge gate` run is green:
+
+```sh
+gh run list --branch "$(git branch --show-current)" --limit 3
+```
+
+Use this rather than the PR's check status, which a worker token may not be able to read. Do not
+merge.
