@@ -235,6 +235,34 @@ mod tests {
         assert_eq!(dir.files(), ["camp.ron"]);
     }
 
+    /// Two saves in a row over each file this build cannot write back: the second must not undo
+    /// what the first kept.
+    #[test]
+    fn a_co_op_save_follows_the_backup_rules() {
+        let coop = include_str!("../fixtures/saves/coop-v3.ron");
+        let cut = &coop[..coop.len() / 2];
+        let unknown = coop.replacen("actor: 3,", "actor: 3,\n            later: 7,", 1);
+        assert!(save::from_str(&unknown).is_ok());
+        let unmatched = coop.replace("actor: 3,", "actor: 9,");
+        for (name, bad) in [
+            ("cut", cut),
+            ("unknown", &unknown),
+            ("unmatched", &unmatched),
+        ] {
+            let dir = Dir::new(&format!("coop-{name}"));
+            let path = dir.0.join("camp.ron");
+            write(&path, &text(10.0)).unwrap();
+            write(&path, coop).unwrap();
+            fs::write(&path, bad).unwrap();
+            write(&path, coop).unwrap();
+            write(&path, coop).unwrap();
+            assert_eq!(dir.read("camp.ron.kept-1"), bad.as_bytes(), "{name}");
+            assert_eq!(dir.read("camp.ron.kept-2"), text(10.0).as_bytes(), "{name}");
+            assert_eq!(dir.read("camp.ron.bak"), coop.as_bytes(), "{name}");
+            assert_eq!(dir.files().len(), 4, "{name}: {:?}", dir.files());
+        }
+    }
+
     /// Written by each build's own code: `main` before and after #27, the head of each Stage 2
     /// pull request, and the combined Stage 2 build.
     const WRITTEN_BY: [(&str, &str); 7] = [

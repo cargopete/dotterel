@@ -51,6 +51,45 @@ func _clear() -> void:
 		DirAccess.remove_absolute(DIR.path_join(f))
 
 
+## P2's gear outlives a save, quitting and a load, and a solo save stays readable by older builds.
+func _co_op() -> void:
+	_clear()
+	_main.save_game()
+	_check(FileAccess.get_file_as_string(SAVE).begins_with("V2(("), "a solo save is still V2")
+
+	var sim: SimWorld = _main.sim
+	var p2: int = sim.add_player("Player 2")
+	var at: Vector3 = _main.player.global_position + Vector3(3, 0, 0)
+	sim.set_position(p2, at)
+	_check(sim.pick_up_for(p2, 900, "berries") and sim.drop_item_for(p2, false, "ration", 1),
+		"P2 gains berries and drops a ration")
+	_check(sim.lay_bedroll_for(p2), "P2 lays a bedroll")
+	var kit := [sim.stacks_for(p2, false), sim.stacks_for(p2, true), sim.bedroll_for(p2)]
+	_main.save_game()
+	_check(FileAccess.get_file_as_string(SAVE).begins_with("V3(("), "with P2 it is V3")
+
+	await _start()
+	sim = _main.sim
+	_check(_main.load_game(), "a new game loads the co-op save")
+	_check(sim.players() == PackedInt64Array([_main.player.actor_id]), "only P1 is in play")
+	_main.save_game()
+	_check(sim.add_player("Player 2") == p2, "P2 joins again as the same character")
+	_check([sim.stacks_for(p2, false), sim.stacks_for(p2, true), sim.bedroll_for(p2)] == kit,
+		"with their gear, after a solo save in between")
+	_check(sim.position(p2).is_equal_approx(at), "where they were")
+	_check(sim.is_taken(900), "and the pickup stays taken")
+
+
+func _start() -> void:
+	if _main != null:
+		_main.free()
+	_main = load("res://main.tscn").instantiate()
+	_main.save_path = SAVE
+	root.add_child(_main)
+	for i in 30:
+		await physics_frame
+
+
 func _run() -> void:
 	# A script error stops this coroutine but not the tree.
 	create_timer(100.0).timeout.connect(func():
@@ -58,11 +97,7 @@ func _run() -> void:
 		quit(1))
 	DirAccess.make_dir_recursive_absolute(DIR)
 	_clear()
-	_main = load("res://main.tscn").instantiate()
-	_main.save_path = SAVE
-	root.add_child(_main)
-	for i in 30:
-		await physics_frame
+	await _start()
 
 	await _tap(KEY_F9)
 	_check(_main.hud._message.text == "No save to load.", "with no file it says so (%s)" % _main.hud._message.text)
@@ -97,6 +132,8 @@ func _run() -> void:
 	var files := _saves()
 	_check(files.get("camp.ron.bak", "") == first, "the previous save is kept as a backup")
 	_check(files.size() == 2, "a build's own saves leave only the save and its backup %s" % [files.keys()])
+
+	await _co_op()
 
 	_clear()
 	DirAccess.remove_absolute(DIR)

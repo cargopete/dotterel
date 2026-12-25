@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 
+use serde::{Deserialize, Serialize};
+
 use crate::food::Effect;
 use crate::inventory::Inventory;
 use crate::needs::Needs;
@@ -12,7 +14,7 @@ use crate::temperature::WARMTH_MAX;
 use crate::world::{ActorId, ActorKind, Sim, WEAPON_MAX};
 
 /// Which of the character appearances a player wears.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PlayerLook(pub u8);
 
 #[derive(Debug, Clone)]
@@ -71,8 +73,13 @@ impl DerefMut for Sim {
 }
 
 impl Sim {
-    /// Adds another player with their own actor and a starting kit. Returns the actor id.
+    /// Brings back a character who is waiting to rejoin, as they were saved. Otherwise adds one
+    /// with their own actor and a starting kit. Returns the actor id.
     pub fn add_player(&mut self, name: &str) -> ActorId {
+        if let Some(c) = self.players.iter_mut().skip(1).find(|c| !c.joined) {
+            c.joined = true;
+            return c.actor;
+        }
         let actor = self.insert_actor(ActorKind::Player);
         let look = PlayerLook(self.players.len() as u8);
         self.players.push(PlayerCharacter::new(actor, look, name));
@@ -365,14 +372,16 @@ mod tests {
     }
 
     #[test]
-    fn a_save_holds_p1_and_the_shared_world_only() {
+    fn a_save_holds_both_players_and_the_shared_world() {
         let (mut sim, p1, p2) = pair();
         sim.players[1].needs.food = 1.0;
         sim.pick_up_for(p2, 7, ItemId::Berries);
         let loaded = save::from_str(&save::to_string(&sim).unwrap()).unwrap();
-        assert_eq!(loaded.players.len(), 1);
-        assert_eq!(loaded.players[0].actor, p1);
-        assert!(loaded.actor(p2).is_none(), "no stray second player");
+        assert_eq!(loaded.players.len(), 2);
+        assert_eq!((loaded.players[0].actor, loaded.players[1].actor), (p1, p2));
+        assert!(loaded.players[0].joined && !loaded.players[1].joined);
+        assert_eq!(loaded.character_position(p2), P2_AT);
+        assert_eq!(loaded.players[1].needs.food, 1.0);
         assert_eq!(loaded.needs, sim.players[0].needs);
         assert!(loaded.taken.contains(&7));
     }

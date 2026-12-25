@@ -1,0 +1,167 @@
+V3((
+    clock: (
+        seconds: 32500,
+    ),
+    actors: {
+        1: (
+            kind: Player,
+            vitals: (
+                health: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (1.5, 0.5, -3.25),
+        ),
+        2: (
+            kind: Dummy,
+            vitals: (
+                health: (
+                    current: 82.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 70.0,
+            ),
+            position: (0.0, 0.0, 0.0),
+        ),
+        3: (
+            kind: Player,
+            vitals: (
+                health: (
+                    current: 70.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (4.0, 0.5, -3.25),
+        ),
+    },
+    next_id: 4,
+    players: [
+        (
+            actor: 1,
+            name: "Player 1",
+            look: (0),
+            needs: (
+                food: 1000.0,
+                drink: 1000.0,
+                rest: 1000.0,
+            ),
+            inventory: (
+                pouch: (
+                    items: {
+                        Ration: 2,
+                        Water: 1,
+                    },
+                ),
+                pack: Some((
+                    id: Nomad,
+                    contents: (
+                        items: {
+                            Ration: 2,
+                            Water: 2,
+                            Firewood: 4,
+                            Bedroll: 1,
+                        },
+                    ),
+                    place: Worn,
+                )),
+            ),
+            weapon_durability: 100.0,
+            warmth: 100.0,
+        ),
+        (
+            actor: 3,
+            name: "Player 2",
+            look: (1),
+            needs: (
+                food: 640.0,
+                drink: 1000.0,
+                rest: 1000.0,
+            ),
+            inventory: (
+                pouch: (
+                    items: {
+                        Ration: 2,
+                        Water: 1,
+                        Berries: 1,
+                    },
+                    made: {
+                        Berries: [
+                            32400,
+                        ],
+                    },
+                ),
+                pack: Some((
+                    id: Nomad,
+                    contents: (
+                        items: {
+                            Ration: 2,
+                            Water: 2,
+                            Firewood: 4,
+                        },
+                    ),
+                    place: Dropped((4.0, 0.5, -3.25)),
+                )),
+            ),
+            weapon_durability: 99.0,
+            warmth: 61.0,
+            effects: {
+                Warmed: 40000,
+            },
+            bedroll: Some((4.0, 0.5, -3.25)),
+        ),
+    ],
+    fires: [],
+    taken: [
+        3,
+    ],
+    rng: (104375497778401),
+    loot: {},
+    journal: (
+        flags: [],
+        quests: {},
+        coin: 0,
+        owed: {},
+    ),
+))

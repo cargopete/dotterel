@@ -97,19 +97,21 @@ impl SimWorld {
 /// gets an empty or false answer.
 #[godot_api]
 impl SimWorld {
-    /// Adds another player with their own starting kit and returns their actor id. Not saved yet:
-    /// loading drops everyone but P1.
+    /// Adds another player and returns their actor id. After a load, this brings back the saved
+    /// character with their kit, body and position; otherwise they get a starting kit.
     #[func]
     fn add_player(&mut self, name: GString) -> i64 {
         self.sim.add_player(&name.to_string()).into()
     }
 
-    /// Actor ids of the players, P1 first.
+    /// Actor ids of the players in the game, P1 first. A saved character who has not rejoined is
+    /// left out.
     #[func]
     fn players(&self) -> PackedInt64Array {
         self.sim
             .players
             .iter()
+            .filter(|c| c.joined)
             .map(|c| i64::from(c.actor))
             .collect()
     }
