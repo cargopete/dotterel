@@ -37,6 +37,7 @@ var _help: Label
 var _notice: Label
 var _message: Label
 var _message_t := 0.0
+var _hushed := false
 var _target_box: VBoxContainer
 var _target_health: Bar
 var _target_stability: Bar
@@ -158,9 +159,12 @@ func _make_label(parent: Node, font_size: int) -> Label:
 	return l
 
 
-## Clears the key help out from under a panel, without forgetting whether F1 hid it.
+## Clears the key help and the message out from under a panel, without forgetting whether F1 hid
+## the help. The message's time does not run while it is held back.
 func hush(on: bool) -> void:
+	_hushed = on
 	_help.modulate.a = 0.0 if on else 1.0
+	_message.modulate.a = 0.0 if on else 1.0
 
 
 func flash(text: String) -> void:
@@ -247,7 +251,8 @@ func _process(delta: float) -> void:
 	_update_tracker()
 	_prompt.text = prompt.call()
 	_prompt.visible = _prompt.text != ""
-	_message_t -= delta
+	if not _hushed:
+		_message_t -= delta
 	_message.visible = _message_t > 0.0
 	_pain.color.a = move_toward(_pain.color.a, 0.0, 0.8 * delta)
 
