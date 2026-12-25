@@ -287,15 +287,18 @@ pub struct Backpack {
 pub struct LootBag {
     pub position: [f32; 3],
     pub contents: Container,
+    /// Absent from bags without any, and from older saves.
+    #[serde(default, skip_serializing_if = "no_coin")]
+    pub coin: u32,
+}
+
+fn no_coin(coin: &u32) -> bool {
+    *coin == 0
 }
 
 impl LootBag {
-    pub fn bandit(position: [f32; 3]) -> Self {
-        let mut contents = Container::default();
-        contents.add(ItemId::Ration, 2);
-        contents.add(ItemId::Water, 1);
-        contents.add(ItemId::Herbs, 2);
-        Self { position, contents }
+    pub fn is_empty(&self) -> bool {
+        self.contents.items.is_empty() && self.coin == 0
     }
 }
 

@@ -382,11 +382,18 @@ impl SimWorld {
         let Ok(bag) = u32::try_from(bag) else {
             return PackedStringArray::new();
         };
-        self.sim
+        let purse = self.sim.journal.coin;
+        let mut names: Vec<GString> = self
+            .sim
             .loot_bag_for(id(player), bag)
             .into_iter()
             .map(|(i, n)| GString::from(&format!("{n} {}", item(i).name)))
-            .collect()
+            .collect();
+        let coin = self.sim.journal.coin.saturating_sub(purse);
+        if coin > 0 {
+            names.push(GString::from(&format!("{coin} coin")));
+        }
+        names.into_iter().collect()
     }
 
     #[func]

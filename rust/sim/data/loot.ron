@@ -1,0 +1,17 @@
+// What each kind of enemy or NPC leaves behind. `ActorKind::loot_table` names the table.
+// A drop with chance 1.0 is guaranteed; the others are rolled once each, then `min..=max` units.
+// Coin goes to the shared purse. Rates are placeholders for the owner to tune.
+[
+    (
+        archetype: "bandit",
+        coin: (chance: 1.0, min: 1, max: 4),
+        drops: [
+            (item: Ration, chance: 1.0, min: 2, max: 2),
+            (item: Water, chance: 1.0, min: 1, max: 1),
+            (item: Herbs, chance: 1.0, min: 2, max: 2),
+            (item: Bread, chance: 0.35, min: 1, max: 1),
+            (item: Berries, chance: 0.25, min: 2, max: 4),
+            (item: Firewood, chance: 0.25, min: 1, max: 2),
+        ],
+    ),
+]
