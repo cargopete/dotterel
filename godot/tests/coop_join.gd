@@ -127,7 +127,7 @@ func _check_join() -> void:
 	_check(p2 != null and _main.players.size() == 2 and _sim.players().size() == 2, "Options joins")
 	_check(_main.split_screen.is_split() and _main.split_screen.view(1).visible, "and splits the screen")
 	_check(p2.input.device == 1 and _main.player.input.device == 0, "on their own pad: %d" % p2.input.device)
-	_check(not _main.coop.sheet_open(), "the press that joins does not pause")
+	_check(not _main.pause_menu.visible and not paused, "the press that joins does not pause")
 	_check(absf(_flat(p2.global_position, p1_at) - 1.5) < 0.2 and p2.is_on_floor(), "1.5 m beside P1 on the ground: %.2f" % _flat(p2.global_position, p1_at))
 	_check(_flat(_main.player.global_position, p1_at) < 0.05, "without moving P1")
 	var kit: Array = _sim.stacks_for(p2.actor_id, false)
@@ -161,7 +161,8 @@ func _check_actions() -> void:
 	await _check_heard()
 	await _frames(20)
 	await _tap(1, JOY_BUTTON_DPAD_UP)
-	_check(_main.coop.message_text().begins_with("Only the first player") and not _main.inventory_panel.visible, "P2 cannot open P1's inventory")
+	_check(_main.coop.inventory_panel.visible and not _main.inventory_panel.visible, "P2's D-pad up opens their own inventory, not P1's")
+	await _tap(1, JOY_BUTTON_B)
 	var food: String = _sim.best_food_for(p2.actor_id)
 	var p1_stacks: Array = _sim.stacks(false) + _sim.stacks(true)
 	await _tap(1, JOY_BUTTON_DPAD_LEFT)
@@ -261,12 +262,12 @@ func _check_villager() -> void:
 	await _frames(10)
 	await _tap(1, JOY_BUTTON_Y)
 	var to := p2.global_position - v.global_position
-	_check(_main.dialogue_panel.visible and absf(angle_difference(v.rotation.y, atan2(to.x, to.z))) < 0.1, "a villager turns to P2 when P2 talks")
+	_check(_main.coop.dialogue_panel.visible and not _main.dialogue_panel.visible and absf(angle_difference(v.rotation.y, atan2(to.x, to.z))) < 0.1, "a villager turns to P2 when P2 talks")
 	_check(not p2.controls_enabled and _main.player.controls_enabled, "which holds P2 and not P1")
 	await _tap(0, JOY_BUTTON_B)
-	_check(_main.dialogue_panel.visible, "P1's pad does not close it")
+	_check(_main.coop.dialogue_panel.visible, "P1's pad does not close it")
 	await _tap(1, JOY_BUTTON_B)
-	_check(not _main.dialogue_panel.visible and p2.controls_enabled and _main.dialogue_panel.input == _main.player.input, "P2's does")
+	_check(not _main.coop.dialogue_panel.visible and p2.controls_enabled, "P2's does")
 	_finished += 1
 
 
@@ -277,11 +278,10 @@ func _check_leave() -> void:
 	await _frames(20)
 	var kit: Array = _sim.stacks_for(actor, false) + _sim.stacks_for(actor, true)
 	await _tap(1, JOY_BUTTON_START)
-	_check(_main.coop.sheet_open() and not p2.controls_enabled and _main.player.controls_enabled and not paused, "Options opens P2's sheet and P1 plays on")
+	_check(_main.pause_menu.visible and paused, "Options opens the shared pause and the world stops")
 	await _tap(1, JOY_BUTTON_B)
-	_check(not _main.coop.sheet_open() and p2.controls_enabled, "Circle goes back")
-	await _tap(1, JOY_BUTTON_START)
-	await _tap(1, JOY_BUTTON_A)
+	_check(not _main.pause_menu.visible and not paused and p2.controls_enabled, "Circle goes back")
+	await _leave_by_menu()
 	await _frames(40)
 	_check(_main.coop.second == null and _main.players == [_main.player] and _sim.players().size() == 1, "Leave co-op takes P2 out")
 	_check(not is_instance_valid(p2) and not _main.split_screen.is_split() and not _main.split_screen.view(1).visible, "and the screen is whole again")
@@ -293,6 +293,17 @@ func _check_leave() -> void:
 	_check(_main.coop.second != null and _main.coop.second.actor_id == actor, "Cross brings the same one back")
 	_check(_sim.stacks_for(actor, false) + _sim.stacks_for(actor, true) == kit, "with the same kit")
 	_finished += 1
+
+
+## P2 opens the shared menu and picks Leave co-op with their pad.
+func _leave_by_menu() -> void:
+	await _tap(1, JOY_BUTTON_START)
+	var menu: PauseMenu = _main.pause_menu
+	for i in 8:
+		if menu.focus.current == menu.button("leave"):
+			break
+		await _tap(1, JOY_BUTTON_DPAD_DOWN)
+	await _tap(1, JOY_BUTTON_A)
 
 
 func _check_disconnect() -> void:
@@ -336,8 +347,7 @@ func _check_loads_between() -> void:
 	Input.joy_connection_changed.emit(1, true)
 	await _frames(10)
 	_check(p2.controls_enabled and not p2.safe and _sim.players().size() == 2, "and the pad's return carries on")
-	await _tap(1, JOY_BUTTON_START)
-	await _tap(1, JOY_BUTTON_A)
+	await _leave_by_menu()
 	await _frames(40)
 	_main.load_game()
 	await _frames(10)
@@ -487,7 +497,7 @@ func _check_first_join_with_cross() -> void:
 	await _button(1, JOY_BUTTON_A, true)
 	await _frames(10)
 	var p2: Player = _main.coop.second
-	_check(p2 != null and p2.is_on_floor() and _main.player.is_on_floor() and not _main.coop.sheet_open(), "Cross joins a first time, and the press neither jumps nor opens the sheet")
+	_check(p2 != null and p2.is_on_floor() and _main.player.is_on_floor() and not _main.pause_menu.visible, "Cross joins a first time, and the press neither jumps nor opens the menu")
 	await _button(1, JOY_BUTTON_A, false)
 	_finished += 1
 

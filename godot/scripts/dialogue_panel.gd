@@ -10,6 +10,8 @@ const REPLY_BUTTONS := [JOY_BUTTON_A, JOY_BUTTON_X, JOY_BUTTON_LEFT_SHOULDER, JO
 
 var sim: SimWorld
 var input := PlayerInput.new()
+var screen: SplitScreen
+var focus: PadFocus
 var speaker: Villager
 ## The dialogue node on show.
 var node := ""
@@ -31,7 +33,7 @@ func _ready() -> void:
 	back.set_content_margin_all(18)
 	back.set_corner_radius_all(8)
 	panel.add_theme_stylebox_override("panel", back)
-	add_child(panel)
+	HalfRoot.on(self, screen, input.slot).add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	box.custom_minimum_size.x = 720
@@ -46,6 +48,11 @@ func _ready() -> void:
 	box.add_child(_line)
 	_replies = VBoxContainer.new()
 	box.add_child(_replies)
+	var scroll := ScrollContainer.new()
+	add_child(scroll)
+	scroll.hide()
+	focus = PadFocus.new(box, scroll)
+	focus.input = input
 	hide()
 
 
@@ -89,7 +96,20 @@ func _say(next: String) -> void:
 		b.text = "%s. %s" % [mark, choices[i]["text"]]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.pressed.connect(_choose.bind(choices[i]))
+		# The mouse is P1's: it answers nothing for P2.
+		if input.slot != 0:
+			b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.focus_mode = Control.FOCUS_NONE
 		_replies.add_child(b)
+	_wrap()
+	focus.reset()
+
+
+## On a half a long reply wraps instead of widening the panel past it.
+func _wrap() -> void:
+	var half := screen != null and screen.view(1).visible
+	for b: Button in _replies.get_children():
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if half else TextServer.AUTOWRAP_OFF
 
 
 func _choose(choice: Dictionary) -> void:
@@ -100,8 +120,17 @@ func _choose(choice: Dictionary) -> void:
 		_say(next)
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _process(delta: float) -> void:
+	if visible:
+		_wrap()
+		focus.tick(delta)
+
+
+func _input(event: InputEvent) -> void:
 	if not visible or not input.accepts(event):
+		return
+	if focus.handle(event):
+		get_viewport().set_input_as_handled()
 		return
 	if input.is_cancel(event) or input.event_pressed(event, "interact"):
 		get_viewport().set_input_as_handled()

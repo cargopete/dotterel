@@ -36,7 +36,17 @@ static func button(index: JoyButton) -> String:
 
 
 ## The key help for a pad; the keyboard's is `Hud.HELP`.
-static func pad_help() -> String:
+static func pad_help(guest := false) -> String:
+	# A guest saves and loads from the Options menu, so their half offers no chord for it.
+	if guest:
+		return "\n".join([
+			"%(move)s move   %(look)s look   %(sprint)s sprint   %(jump)s jump   %(dodge)s dodge",
+			"%(attack)s swing   %(guard)s guard",
+			"%(interact)s talk, pick up, loot, cook, sleep at a bed or bedroll",
+			"%(inventory)s inventory   %(journal)s journal   %(drop_pack)s pack down or up",
+			"%(eat)s eat   %(drink)s drink   %(build_fire)s fire   %(rest)s rest",
+			"Options menu   %(toggle_help)s hide this",
+		]).format(PAD, "%(_)s")
 	return "\n".join([
 		"%(move)s move   %(look)s look   %(sprint)s sprint   %(jump)s jump   %(dodge)s dodge",
 		"%(attack)s swing   %(guard)s guard; raise it when he lights up to parry",

@@ -194,7 +194,7 @@ impl Sim {
         self.eat_where(self.players[0].actor, id, Some(from_pack))
     }
 
-    fn eat_where(&mut self, actor: ActorId, id: ItemId, only: Option<bool>) -> Option<Eaten> {
+    pub fn eat_where(&mut self, actor: ActorId, id: ItemId, only: Option<bool>) -> Option<Eaten> {
         let i = self.index_of(actor)?;
         let def = item(id);
         if !def.usable() {

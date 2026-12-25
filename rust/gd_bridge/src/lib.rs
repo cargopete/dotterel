@@ -249,6 +249,12 @@ impl SimWorld {
         eaten_text(item_id(&item).and_then(|i| self.sim.eat_from(from_pack, i)))
     }
 
+    /// `eat_from` for whoever's inventory panel it is.
+    #[func]
+    fn eat_from_for(&mut self, player: i64, from_pack: bool, item: GString) -> GString {
+        eaten_text(item_id(&item).and_then(|i| self.sim.eat_where(id(player), i, Some(from_pack))))
+    }
+
     /// The best thing to eat that has not spoiled, or "".
     #[func]
     fn best_food(&self) -> GString {
@@ -452,7 +458,15 @@ impl SimWorld {
     /// [weight, capacity] of the pouch, or of the pack if it is worn (zeros if not).
     #[func]
     fn container_carry(&self, from_pack: bool) -> PackedFloat32Array {
-        let inv = &self.sim.inventory;
+        self.container_carry_for(self.p1(), from_pack)
+    }
+
+    #[func]
+    fn container_carry_for(&self, player: i64, from_pack: bool) -> PackedFloat32Array {
+        let Some(who) = self.sim.character(id(player)) else {
+            return [0.0, 0.0].into_iter().collect();
+        };
+        let inv = &who.inventory;
         let (weight, capacity) = if from_pack {
             inv.worn().map_or((0.0, 0.0), |p| {
                 (p.contents.weight(), inv.capacity() - POUCH_CAPACITY)
@@ -765,6 +779,13 @@ impl SimWorld {
     #[func]
     fn sleep_thermal(&self) -> GString {
         self.sim.sleep_thermal().as_str().into()
+    }
+
+    #[func]
+    fn sleep_thermal_for(&self, player: i64) -> GString {
+        self.sim
+            .sleep_thermal_for(id(player))
+            .map_or_else(GString::new, |t| t.as_str().into())
     }
 
     /// Body warmth, 0.0 to 1.0.

@@ -6,7 +6,11 @@ signal cooked(item: String)
 signal closed
 
 var sim: SimWorld
+## Who is cooking.
+var player: Player
 var input := PlayerInput.new()
+var screen: SplitScreen
+var focus: PadFocus
 
 var _rows: VBoxContainer
 var _note: Label
@@ -24,7 +28,7 @@ func _ready() -> void:
 	back.set_content_margin_all(16)
 	back.set_corner_radius_all(6)
 	panel.add_theme_stylebox_override("panel", back)
-	add_child(panel)
+	HalfRoot.on(self, screen, input.slot).add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
@@ -43,7 +47,14 @@ func _ready() -> void:
 	cancel.text = "Close"
 	cancel.focus_mode = Control.FOCUS_NONE
 	cancel.pressed.connect(close)
+	_mine(cancel)
 	box.add_child(cancel)
+	# Two recipes need no scrolling; the ring still wants somewhere to scroll.
+	var scroll := ScrollContainer.new()
+	add_child(scroll)
+	scroll.hide()
+	focus = PadFocus.new(box, scroll)
+	focus.input = input
 	hide()
 
 
@@ -51,6 +62,7 @@ func open() -> void:
 	_note.text = ""
 	show()
 	refresh()
+	focus.reset()
 
 
 func close() -> void:
@@ -65,7 +77,7 @@ func refresh() -> void:
 	for child in _rows.get_children():
 		_rows.remove_child(child)
 		child.queue_free()
-	var recipes: Array = sim.recipes()
+	var recipes: Array = sim.recipes_for(player.actor_id)
 	recipes.sort_custom(func(a, b): return a["ready"] and not b["ready"])
 	for recipe: Dictionary in recipes:
 		var item: String = recipe["name"]
@@ -80,28 +92,36 @@ func refresh() -> void:
 		button.focus_mode = Control.FOCUS_NONE
 		button.disabled = not recipe["ready"]
 		button.pressed.connect(_cook.bind(item))
-		# The ready ones sort first, so the pad's Cross cooks the top row.
-		if recipe["ready"] and _rows.get_child_count() == 1 and Glyphs.uses_pad(input):
-			button.text = "%s: Cook" % Glyphs.button(JOY_BUTTON_A)
+		_mine(button)
 		row.add_child(button)
+	# The ready ones sort first, so the ring starts where the pad's Cross cooks.
+	focus.restore()
+
+
+## The mouse is P1's: it presses nothing of P2's.
+func _mine(control: Control) -> void:
+	if input.slot != 0:
+		control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 func _cook(item: String) -> void:
-	var refused := sim.cook(item)
+	var refused := sim.cook_for(player.actor_id, item)
 	_note.text = refused
 	if refused == "":
 		cooked.emit(item)
 	refresh()
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if input.is_cancel(event) or input.event_pressed(event, "interact"):
+	if focus.handle(event):
+		get_viewport().set_input_as_handled()
+	elif input.is_cancel(event) or input.event_pressed(event, "interact"):
 		get_viewport().set_input_as_handled()
 		close()
-	elif input.accepts(event) and event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
-		get_viewport().set_input_as_handled()
-		var ready: Array = sim.recipes().filter(func(r): return r["ready"])
-		if not ready.is_empty():
-			_cook(ready[0]["name"])
+
+
+func _process(delta: float) -> void:
+	if visible:
+		focus.tick(delta)

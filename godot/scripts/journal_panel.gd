@@ -8,6 +8,8 @@ signal closed
 
 var sim: SimWorld
 var input := PlayerInput.new()
+var screen: SplitScreen
+var focus: PadFocus
 ## Returns false while something else has the controls.
 var can_open: Callable
 
@@ -28,7 +30,7 @@ func _ready() -> void:
 	back.set_content_margin_all(16)
 	back.set_corner_radius_all(6)
 	panel.add_theme_stylebox_override("panel", back)
-	add_child(panel)
+	HalfRoot.on(self, screen, input.slot).add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	panel.add_child(box)
@@ -37,17 +39,24 @@ func _ready() -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.custom_minimum_size = Vector2(560, 380)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	if input.slot != 0:
+		_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(_scroll)
 	_rows = VBoxContainer.new()
 	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(_rows)
 	_button(box, "Close", close)
+	focus = PadFocus.new(box, _scroll)
+	focus.input = input
 	hide()
 
 
 func _input(event: InputEvent) -> void:
 	if visible:
-		if input.event_pressed(event, "journal") or input.is_cancel(event):
+		# First, as D-pad down moves here and does not close.
+		if focus.handle(event):
+			get_viewport().set_input_as_handled()
+		elif input.event_pressed(event, "journal") or input.is_cancel(event):
 			get_viewport().set_input_as_handled()
 			close()
 	elif input.event_pressed(event, "journal") and can_open.call():
@@ -55,15 +64,17 @@ func _input(event: InputEvent) -> void:
 		open()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if visible:
 		refresh()
+		focus.tick(delta)
 
 
 func open() -> void:
 	show()
 	_shown = ""
 	refresh()
+	focus.reset()
 	_scroll.scroll_vertical = 0
 	opened.emit()
 
@@ -108,6 +119,7 @@ func refresh() -> void:
 			heading = section
 			_label(_rows, section, 18).add_theme_color_override("font_color", Color(0.95, 0.75, 0.4))
 		_add_quest(quest, objectives, tracked)
+	focus.restore()
 
 
 func _add_quest(quest: Dictionary, objectives: Array, tracked: String) -> void:
@@ -157,6 +169,9 @@ func _button(parent: Node, text: String, action: Callable) -> Button:
 	b.text = text
 	# Keys stay with the game: Space or Tab must not press whatever was clicked last.
 	b.focus_mode = Control.FOCUS_NONE
+	# The mouse is P1's: it presses nothing of P2's.
+	if input.slot != 0:
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.pressed.connect(action)
 	parent.add_child(b)
 	return b
