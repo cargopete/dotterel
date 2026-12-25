@@ -18,6 +18,12 @@ func _ready() -> void:
 	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	# The default panel is see-through; match the inventory and journal.
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0.08, 0.07, 0.06, 0.93)
+	back.set_content_margin_all(16)
+	back.set_corner_radius_all(6)
+	panel.add_theme_stylebox_override("panel", back)
 	add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
