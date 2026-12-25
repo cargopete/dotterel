@@ -3,7 +3,8 @@ extends Node3D
 ## A sack on the ground with a ring round it, a glint above it that shows over long grass, and
 ## its name.
 
-const GOLD := Color(1.0, 0.82, 0.3)
+## Cold blue, which neither sunlit grass nor warm cobbles swallow.
+const GLINT := Color(0.25, 0.8, 1.0)
 
 var tag: Label3D
 var glint: Node3D
@@ -38,9 +39,9 @@ static func make() -> LootPouch:
 	star.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	star.billboard_keep_scale = true
 	pouch.glint = Node3D.new()
-	pouch.glint.position.y = 0.85
+	pouch.glint.position.y = 1.0
 	pouch.add_child(pouch.glint)
-	for size: Vector2 in [Vector2(0.07, 0.36), Vector2(0.36, 0.07)]:
+	for size: Vector2 in [Vector2(0.14, 0.62), Vector2(0.62, 0.14)]:
 		var ray := ArrayMesh.new()
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
@@ -55,6 +56,16 @@ static func make() -> LootPouch:
 		node.mesh = ray
 		node.material_override = star
 		pouch.glint.add_child(node)
+
+	# A faint shaft of light, which long grass cannot hide.
+	var shaft := CylinderMesh.new()
+	shaft.top_radius = 0.02
+	shaft.bottom_radius = 0.07
+	shaft.height = 1.6
+	var beam := _light()
+	beam.albedo_color = Color(GLINT, 0.45)
+	beam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pouch._part(shaft, beam, Vector3(0, 1.1, 0))
 
 	# Names the pouch past your own body. The key to press is on each player's HUD.
 	pouch.tag = Label3D.new()
@@ -93,7 +104,7 @@ static func _cloth(colour: Color) -> StandardMaterial3D:
 
 static func _light() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_color = GOLD
+	m.albedo_color = GLINT
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return m
