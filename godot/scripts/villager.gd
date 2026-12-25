@@ -19,6 +19,8 @@ var anim: AnimationPlayer
 ## Set before the villager enters the tree.
 var terrain: Terrain
 var passer: Node3D
+## The second player, while there is one.
+var partner: Node3D
 ## Day and evening spots, as (x, z, yaw).
 var spots: Array[Vector3] = []
 
@@ -83,8 +85,10 @@ func _physics_process(delta: float) -> void:
 		rotation.y = spot.z
 		_play(IDLE)
 		return
-	if passer:
-		var near := Vector2(passer.global_position.x - position.x, passer.global_position.z - position.z)
+	for other: Variant in [passer, partner]:
+		if not is_instance_valid(other) or not other.visible:
+			continue
+		var near := Vector2(other.global_position.x - position.x, other.global_position.z - position.z)
 		if near.length() < ROOM and near.dot(to) > 0.0:
 			_play(IDLE)
 			return

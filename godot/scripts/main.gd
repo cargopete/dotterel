@@ -54,7 +54,11 @@ const BRIDGE_PICKUPS := [
 
 var sim: SimWorld
 var terrain: Terrain
+## P1.
 var player: Player
+## Everyone in play, P1 first.
+var players: Array[Player] = []
+var coop: Coop
 var dummy: Dummy
 var hud: Hud
 var rest_menu: RestMenu
@@ -80,6 +84,8 @@ var _bedroll_node: Node3D
 var _bag_nodes := {}
 var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
+## Who the dialogue panel is open for.
+var _talker: Player
 var _on_far_bank := false
 var day_night: DayNight
 ## How long you watch yourself fall before waking; 0 wakes at once, and the death clip is not seen.
@@ -123,6 +129,7 @@ func _ready() -> void:
 	add_child(player)
 	player.global_position = _spawn_point
 	player.hurt.connect(_on_player_hurt)
+	players.append(player)
 	sound.follow_player(player)
 	split_screen = SplitScreen.new()
 	split_screen.sound = sound
@@ -136,6 +143,10 @@ func _ready() -> void:
 	dummy.actor_id = sim.spawn("dummy")
 	add_child(dummy)
 	dummy.global_position = Vector3(0, 0, -1.9)
+
+	coop = Coop.new()
+	coop.name = "Coop"
+	coop.main = self
 
 	_place_pickups()
 	_pack_node = _pack_mesh()
@@ -151,6 +162,9 @@ func _ready() -> void:
 	add_child(camp)
 	_camp_text = JSON.parse_string(FileAccess.get_file_as_string(CAMP_TEXT))
 	spawn_bandit(_on_ground(ROAMER_HOME), false)
+
+	# Before the panels, so that an open one hears P2 first.
+	add_child(coop)
 
 	hud = Hud.new()
 	hud.sim = sim
@@ -191,10 +205,9 @@ func _ready() -> void:
 	dialogue_panel = DialoguePanel.new()
 	dialogue_panel.sim = sim
 	dialogue_panel.input = player.input
-	dialogue_panel.closed.connect(_on_menu_closed)
-	dialogue_panel.closed.connect(func(): hud.hush(false))
+	dialogue_panel.closed.connect(_on_talk_closed)
 	add_child(dialogue_panel)
-	player.hurt.connect(func(_result): dialogue_panel.close())
+	player.hurt.connect(func(_result): close_talk(player))
 
 	journal_panel = JournalPanel.new()
 	journal_panel.sim = sim
@@ -212,6 +225,8 @@ func _ready() -> void:
 	add_child(router)
 	router.add_source(player.input)
 	hud.router = router
+	router.join_requested.connect(coop.join)
+	router.spare_pressed.connect(coop.on_spare_pressed)
 
 
 func _process(_delta: float) -> void:
@@ -240,7 +255,7 @@ func _physics_process(delta: float) -> void:
 		if _fallen_t == 0.0:
 			# A panel left open would let the fallen eat or throw things away.
 			inventory_panel.close()
-			dialogue_panel.close()
+			close_talk(player)
 			journal_panel.close()
 			cook_menu.close()
 			rest_menu.close()
@@ -272,7 +287,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud.flash("Press L again to load. Unsaved progress is lost.")
 			return
 		if load_game():
-			hud.flash("Loaded.")
+			hud.flash(coop.loaded_text())
 		elif FileAccess.file_exists(save_path):
 			hud.flash("The save cannot be read. Saving keeps a copy of it and of any backup, camp.ron.bak.")
 		else:
@@ -305,26 +320,28 @@ func _confirmed(what: String) -> bool:
 	return again
 
 
-## Eats or drinks one of `item`; "" means there is nothing suitable.
-func eat(item: String, otherwise: String) -> void:
-	var result := sim.eat(item) if item != "" else ""
+## Eats or drinks one of `item`; "" means there is nothing suitable. `who` is P1 unless given.
+func eat(item: String, otherwise: String, who: Player = null) -> void:
+	who = who if who else player
+	var result := sim.eat_for(who.actor_id, item) if item != "" else ""
 	if result == "":
-		hud.flash(otherwise)
+		_tell(who, otherwise)
 	else:
-		_flash_eaten(item, result)
+		_flash_eaten(item, result, who)
 
 
 ## Water first, then the water skin.
-func drink() -> void:
+func drink(who: Player = null) -> void:
+	who = who if who else player
 	for item: String in ["water", "water skin"]:
-		var result := sim.eat(item)
+		var result := sim.eat_for(who.actor_id, item)
 		if result != "":
-			_flash_eaten(item, result)
+			_flash_eaten(item, result, who)
 			return
-	hud.flash("Nothing to drink within reach.")
+	_tell(who, "Nothing to drink within reach.")
 
 
-func _flash_eaten(item: String, result: String) -> void:
+func _flash_eaten(item: String, result: String, who: Player = null) -> void:
 	var verb := "drink" if item.begins_with("water") else "use" if item == "herbs" else "eat"
 	var text := "You %s the %s." % [verb, item]
 	if result.begins_with("stale"):
@@ -333,7 +350,15 @@ func _flash_eaten(item: String, result: String) -> void:
 		text += " It had spoiled."
 	if result.ends_with("+sick"):
 		text += " You feel sick."
-	hud.flash(text)
+	_tell(who if who else player, text)
+
+
+## Each player reads their own messages.
+func _tell(who: Player, text: String) -> void:
+	if who == player:
+		hud.flash(text)
+	else:
+		coop.flash(text)
 
 
 func open_cooking() -> void:
@@ -349,19 +374,21 @@ func _on_cooked(item: String) -> void:
 	hud.flash("You cook %s." % item)
 
 
-func drop_pack() -> bool:
-	if not _set_down(sim.drop_pack):
+func drop_pack(who: Player = null) -> bool:
+	who = who if who else player
+	if not _set_down(sim.drop_pack_for.bind(who.actor_id), who):
 		return false
-	sound.cue("pack", player.global_position)
-	hud.flash("You drop the pack.")
+	sound.cue("pack", who.global_position)
+	_tell(who, "You drop the pack.")
 	return true
 
 
-func take_pack() -> bool:
-	if not sim.pick_up_pack():
+func take_pack(who: Player = null) -> bool:
+	who = who if who else player
+	if not sim.pick_up_pack_for(who.actor_id):
 		return false
-	sound.cue("pack", player.global_position)
-	hud.flash("You shoulder the pack.")
+	sound.cue("pack", who.global_position)
+	_tell(who, "You shoulder the pack.")
 	return true
 
 
@@ -374,23 +401,23 @@ func _on_panel_pack_drop() -> void:
 ## What E can act on besides the pack, nearest first: the bags, the things lying about, a villager,
 ## and the bed or the fire, whichever of those two is closer. Each is [distance, kind, bag id,
 ## pickup index or villager].
-func _reach() -> Array:
+func _reach(who: Player) -> Array:
 	var choices: Array = []
 	for id: int in sim.bag_ids():
-		if sim.bag_position(id).distance_to(player.global_position) <= INTERACT_RANGE:
-			choices.append([_flat_distance(sim.bag_position(id)), "bag", id])
+		if sim.bag_position(id).distance_to(who.global_position) <= INTERACT_RANGE:
+			choices.append([_flat_distance(sim.bag_position(id), who), "bag", id])
 	for i in pickups.size():
 		var node := pickups[i]
-		if node.visible and node.global_position.distance_to(player.global_position) <= INTERACT_RANGE:
-			choices.append([_flat_distance(node.global_position), "pickup", i])
-	if sim.quest_stage(TALLY) == "camp" and _flat_distance(camp.chest.global_position) <= INTERACT_RANGE:
-		choices.append([_flat_distance(camp.chest.global_position), "chest", 0])
-	var bed := _bed_distance()
-	var villager := _villager_in_reach()
+		if node.visible and node.global_position.distance_to(who.global_position) <= INTERACT_RANGE:
+			choices.append([_flat_distance(node.global_position, who), "pickup", i])
+	if sim.quest_stage(TALLY) == "camp" and _flat_distance(camp.chest.global_position, who) <= INTERACT_RANGE:
+		choices.append([_flat_distance(camp.chest.global_position, who), "chest", 0])
+	var bed := _bed_distance(who)
+	var villager := _villager_in_reach(who)
 	if villager:
-		choices.append([_flat_distance(villager.global_position), "talk", villager])
-	if sim.near_fire() and _fire_distance() < bed:
-		choices.append([_fire_distance(), "cook", 0])
+		choices.append([_flat_distance(villager.global_position, who), "talk", villager])
+	if sim.near_fire_for(who.actor_id) and _fire_distance(who) < bed:
+		choices.append([_fire_distance(who), "cook", 0])
 	elif bed < INF:
 		choices.append([bed, "rest", 0])
 	choices.sort_custom(func(a, b): return a[0] < b[0])
@@ -399,19 +426,23 @@ func _reach() -> Array:
 
 ## The line that says what E would do, or "". The pack first, then the nearest thing that can give
 ## something; if none can, the nearest, and E says why not.
-func prompt() -> String:
-	if not player.controls_enabled or not sim.is_alive(player.actor_id):
+func prompt(who: Player = null) -> String:
+	who = who if who else player
+	if not who.controls_enabled or not sim.is_alive(who.actor_id):
 		return ""
-	var key := Glyphs.label("interact", player.input)
-	var dropped := sim.dropped_pack()
-	if dropped.size() > 0 and dropped[0].distance_to(player.global_position) <= INTERACT_RANGE:
+	var key := Glyphs.label("interact", who.input)
+	var dropped := sim.dropped_pack_for(who.actor_id)
+	if dropped.size() > 0 and dropped[0].distance_to(who.global_position) <= INTERACT_RANGE:
 		return key + "   take the backpack"
-	var choices := _reach()
+	var choices := _reach(who)
+	# Only P1 can cook or rest so far, so P2 is not offered either.
+	if who != player:
+		choices = choices.filter(func(c): return c[1] not in ["cook", "rest"])
 	if choices.is_empty():
 		return ""
 	var at: Array = choices[0]
 	# The same limit the sim puts on picking up and looting.
-	var carry := sim.carry()
+	var carry := sim.carry_for(who.actor_id)
 	if carry[0] + 0.001 >= carry[1]:
 		for choice: Array in choices:
 			if choice[1] in ["chest", "talk", "cook", "rest"]:
@@ -433,95 +464,126 @@ func prompt() -> String:
 
 ## Does what `prompt` says. One that can give nothing, such as a bag with no room for any of it, lets
 ## the next try.
-func interact() -> void:
-	if take_pack():
+func interact(who: Player = null) -> void:
+	who = who if who else player
+	if take_pack(who):
 		return
 	var refusal := ""
-	for choice: Array in _reach():
+	for choice: Array in _reach(who):
 		var why := ""
 		match choice[1]:
 			"bag":
-				why = _loot_bag(choice[2])
+				why = _loot_bag(choice[2], who)
 			"pickup":
-				why = _pick_up(choice[2])
+				why = _pick_up(choice[2], who)
 			"chest":
-				search_chest()
+				search_chest(who)
 			"talk":
-				talk_to(choice[2])
-			"cook":
-				open_cooking()
-			"rest":
-				open_rest()
+				talk_to(choice[2], who)
+			"cook", "rest":
+				if who != player:
+					why = "Only the first player can cook or rest for now."
+				elif choice[1] == "cook":
+					open_cooking()
+				else:
+					open_rest()
 		if why.is_empty():
 			return
 		if refusal.is_empty():
 			refusal = why
 	if not refusal.is_empty():
-		hud.flash(refusal)
+		_tell(who, refusal)
 
 
 ## Each of these takes what it can and returns "", or returns why it cannot.
-func _loot_bag(id: int) -> String:
-	var taken := sim.loot(id)
+func _loot_bag(id: int, who: Player) -> String:
+	var taken := sim.loot_for(who.actor_id, id)
 	if taken.is_empty():
 		return "No room for any of it."
-	sound.cue("pickup", player.global_position)
-	hud.flash("You take %s." % ", ".join(taken))
+	sound.cue("pickup", who.global_position)
+	_tell(who, "You take %s." % ", ".join(taken))
 	return ""
 
 
-func _pick_up(i: int) -> String:
+func _pick_up(i: int, who: Player) -> String:
 	var node := pickups[i]
 	var item: String = node.get_meta("item")
-	if not sim.pick_up(i, item):
+	if not sim.pick_up_for(who.actor_id, i, item):
 		return "No room for it."
 	node.hide()
 	sound.cue("pickup", node.global_position)
-	hud.flash("You pick up %s." % item)
+	_tell(who, "You pick up %s." % item)
 	return ""
 
 
 ## Across the ground to the bed or bedroll in reach; INF if there is neither.
-func _bed_distance() -> float:
-	match sim.shelter():
+func _bed_distance(who: Player) -> float:
+	match sim.shelter_for(who.actor_id):
 		"bed":
-			return _flat_distance(sim.inn_bed())
+			return _flat_distance(sim.inn_bed(), who)
 		"bedroll":
-			return _flat_distance(sim.bedroll()[0])
+			return _flat_distance(sim.bedroll_for(who.actor_id)[0], who)
 	return INF
 
 
-func _fire_distance() -> float:
+func _fire_distance(who: Player) -> float:
 	var best := INF
 	for at in sim.fires():
-		best = minf(best, _flat_distance(at))
+		best = minf(best, _flat_distance(at, who))
 	return best
 
 
-func _flat_distance(at: Vector3) -> float:
-	return Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length()
+func _flat_distance(at: Vector3, who: Player = null) -> float:
+	var from := (who if who else player).global_position
+	return Vector2(at.x - from.x, at.z - from.z).length()
 
 
 ## The nearest villager close enough to speak to, or null.
-func _villager_in_reach() -> Villager:
+func _villager_in_reach(who: Player) -> Villager:
 	var best: Villager = null
 	for v in villagers:
-		if _flat_distance(v.global_position) > TALK_RANGE:
+		if _flat_distance(v.global_position, who) > TALK_RANGE:
 			continue
-		if not best or _flat_distance(v.global_position) < _flat_distance(best.global_position):
+		if not best or _flat_distance(v.global_position, who) < _flat_distance(best.global_position, who):
 			best = v
 	return best
 
 
-func talk_to(villager: Villager) -> void:
+func talk_to(villager: Villager, who: Player = null) -> void:
+	who = who if who else player
 	if sim.enemy_near():
-		hud.flash("Not with enemies about.")
+		_tell(who, "Not with enemies about.")
 		return
-	_take_controls()
+	# One conversation at a time.
+	if dialogue_panel.visible and _talker != who:
+		_tell(who, "Wait for the other talk to end.")
+		return
+	_talker = who
+	if who == player:
+		_take_controls()
+	else:
+		who.controls_enabled = false
 	hud.hush(true)
+	dialogue_panel.input = who.input
 	sim.report_event("talk", villager.dialogue.id, 1)
-	villager.start_talking(player.global_position)
+	villager.start_talking(who.global_position)
 	dialogue_panel.open(villager)
+
+
+## Ends the conversation if it is `who`'s.
+func close_talk(who: Player) -> void:
+	if _talker == who or (not _talker and who == player):
+		dialogue_panel.close()
+
+
+func _on_talk_closed() -> void:
+	if _talker and _talker != player:
+		_talker.controls_enabled = true
+	else:
+		_on_menu_closed()
+	_talker = null
+	dialogue_panel.input = player.input
+	hud.hush(false)
 
 
 ## Reported on crossing over, so already being there when a quest asks for it does not count.
@@ -545,9 +607,9 @@ func _report_camp() -> void:
 
 
 ## The other way to the book, for someone who would rather not fight, or has already.
-func search_chest() -> void:
+func search_chest(who: Player = null) -> void:
 	sound.cue("pickup", camp.chest.global_position)
-	hud.flash(_camp_text["chest_searched"])
+	_tell(who if who else player, _camp_text["chest_searched"])
 	sim.report_event("reach", "bandit_chest", 1)
 
 
@@ -633,15 +695,16 @@ func _on_roll_up() -> void:
 
 ## Runs `action`, which leaves something where the player is, with the sim taking him to be on the
 ## ground below, so that nothing is left in the air from a jump or a fall.
-func _set_down(action: Callable) -> bool:
-	var at := player.global_position
-	if not player.is_on_floor():
-		var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.2, at + Vector3.DOWN * 60.0, 1, [player.get_rid()])
+func _set_down(action: Callable, who: Player = null) -> bool:
+	who = who if who else player
+	var at := who.global_position
+	if not who.is_on_floor():
+		var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.2, at + Vector3.DOWN * 60.0, 1, [who.get_rid()])
 		var ground := get_world_3d().direct_space_state.intersect_ray(down)
 		if not ground.is_empty():
-			sim.set_position(player.actor_id, ground.position)
+			sim.set_position(who.actor_id, ground.position)
 	var done: bool = action.call()
-	sim.set_position(player.actor_id, at)
+	sim.set_position(who.actor_id, at)
 	return done
 
 
@@ -746,7 +809,9 @@ func _can_leave(at: Vector3) -> bool:
 
 ## The player, and the villagers, who may not yet be where the loaded hour puts them.
 func _movers() -> Array[RID]:
-	var out: Array[RID] = [player.get_rid()]
+	var out: Array[RID] = []
+	for p in players:
+		out.append(p.get_rid())
 	for v in villagers:
 		out.append(v.get_rid())
 	return out
@@ -757,6 +822,7 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	b.sim = sim
 	b.actor_id = existing_id if existing_id != 0 else sim.spawn("bandit")
 	b.target = player
+	b.targets = coop.targets
 	b.home = at
 	b.set_meta("ambush", ambush)
 	# Placed before it enters the tree: a body that starts at the origin and then moves shoves
@@ -784,32 +850,46 @@ func _on_defeated() -> void:
 		return
 	_defeat_handled = true
 	inventory_panel.close()
-	dialogue_panel.close()
+	close_talk(player)
 	journal_panel.close()
 	cook_menu.close()
 	rest_menu.close()
+	var before := sim.clock_text()
+	var alone := not coop.partner_standing(player)
 	sim.defeat()
-	for b in bandits:
-		if b.get_meta("ambush", false):
-			sim.despawn(b.actor_id)
-			b.queue_free()
-		elif b.state != Bandit.State.DEAD:
-			b.reset_to_home()
+	# While a partner is still standing, their fight goes on.
+	if alone:
+		scatter_bandits()
 	var fires := sim.fires()
 	var wake := _spawn_point
 	if fires.size() > 0:
 		wake = wake_spot(fires[0])
 	player.recover()
 	player.global_position = wake
+	coop.keep_apart()
 	sim.set_position(player.actor_id, wake)
 	# Being carried to a fire across the river is not a crossing.
 	_on_far_bank = _is_far_bank(wake)
-	hud.flash("You come to six hours later. Your pouch is empty and your pack lies where you fell.")
+	var when := " six hours later" if sim.clock_text() != before else ""
+	hud.flash("You come to%s. Your pouch is empty and your pack lies where you fell." % when)
+
+
+## After a defeat ambushers go and the roamer goes home.
+func scatter_bandits() -> void:
+	for b in bandits:
+		if not is_instance_valid(b):
+			continue
+		if b.get_meta("ambush", false):
+			sim.despawn(b.actor_id)
+			b.queue_free()
+		elif b.state != Bandit.State.DEAD:
+			b.reset_to_home()
 
 
 ## Beside `fire` where a man can stand: dry, walkable, inside the walls, clear of anything solid and
 ## not through a wall from it. Failing that the fire itself, where whoever built it stood.
-func wake_spot(fire: Vector3) -> Vector3:
+func wake_spot(fire: Vector3, who: Player = null) -> Vector3:
+	who = who if who else player
 	var space := get_world_3d().direct_space_state
 	var body := CapsuleShape3D.new()
 	body.radius = 0.35
@@ -817,7 +897,7 @@ func wake_spot(fire: Vector3) -> Vector3:
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = body
 	# The ground is found by the ray below; a slope touching his feet is not in the way.
-	query.exclude = [terrain.get_rid(), player.get_rid()]
+	query.exclude = [terrain.get_rid(), who.get_rid()]
 	# The unseen edge walls stand 2 m inside the terrain.
 	var edge := (Terrain.SIZE - 1) * 0.5 - 2.5
 	for distance: float in [1.5, 1.0, 2.0]:
@@ -827,15 +907,15 @@ func wake_spot(fire: Vector3) -> Vector3:
 			if absf(at.x) > edge or absf(at.z) > edge:
 				continue
 			var down := PhysicsRayQueryParameters3D.create(Vector3(at.x, fire.y + 2.0, at.z),
-					Vector3(at.x, fire.y - 2.0, at.z), 1, [player.get_rid()])
+					Vector3(at.x, fire.y - 2.0, at.z), 1, [who.get_rid()])
 			var ground := space.intersect_ray(down)
-			if ground.is_empty() or ground.position.y < -0.3 or ground.normal.angle_to(Vector3.UP) > player.floor_max_angle:
+			if ground.is_empty() or ground.position.y < -0.3 or ground.normal.angle_to(Vector3.UP) > who.floor_max_angle:
 				continue
 			# Not on top of a barrel or the like: only the terrain may stand well above the fire.
 			if ground.collider != terrain and ground.position.y > fire.y + UNSTICK_RISE:
 				continue
 			at.y = ground.position.y + 0.2
-			var sight := PhysicsRayQueryParameters3D.create(fire + Vector3.UP * 1.2, at + Vector3.UP, 1, [player.get_rid()])
+			var sight := PhysicsRayQueryParameters3D.create(fire + Vector3.UP * 1.2, at + Vector3.UP, 1, [who.get_rid()])
 			query.transform = Transform3D(Basis.IDENTITY, at + Vector3.UP * 0.9)
 			if space.intersect_ray(sight).is_empty() and space.intersect_shape(query, 1).is_empty():
 				return at
@@ -846,6 +926,7 @@ func save_game(path: String = "") -> bool:
 	if path.is_empty():
 		path = save_path
 	sim.set_position(player.actor_id, player.global_position)
+	coop.write_position()
 	for b in bandits:
 		sim.set_position(b.actor_id, b.global_position)
 	return sim.save_to(ProjectSettings.globalize_path(path))
@@ -880,6 +961,7 @@ func load_game(path: String = "") -> bool:
 		node.queue_free()
 	_bag_nodes.clear()
 	dummy.after_load()
+	coop.after_load()
 	_sync_world()
 	for v in villagers:
 		v.keep_hours(_evening(), true)
@@ -908,6 +990,7 @@ func _sync_world() -> void:
 	_bedroll_node.visible = bedroll.size() > 0
 	if _bedroll_node.visible:
 		_bedroll_node.global_position = bedroll[0]
+	coop.sync_world()
 
 
 func _sync_bags() -> void:

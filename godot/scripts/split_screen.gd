@@ -72,6 +72,11 @@ func is_split() -> bool:
 	return _split
 
 
+## Whether a view still carries `player`'s camera.
+func holds(player: Player) -> bool:
+	return _players.has(player)
+
+
 func view(i: int) -> SubViewportContainer:
 	return _views[i]
 

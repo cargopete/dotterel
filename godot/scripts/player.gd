@@ -68,6 +68,11 @@ var input := PlayerInput.new()
 ## Godot on macOS multiplies mouse motion by the screen scale, `screen_relative` included, so
 ## without this a Retina screen turns the camera twice as fast.
 var mouse_units_per_point := DisplayServer.screen_get_max_scale() if OS.get_name() == "macOS" else 1.0
+## The character model, and a colour washed over it.
+var look_model := "res://assets/characters/Knight.glb"
+var tint := Color.WHITE
+## Out of the world's reach, while their controller is gone.
+var safe := false
 
 var _yaw: Node3D
 var _pitch: Node3D
@@ -130,7 +135,12 @@ func _ready() -> void:
 
 	_visual = Node3D.new()
 	add_child(_visual)
-	_anim = CharAnim.load_rig(_visual, "res://assets/characters/Knight.glb", "res://assets/characters/sword_1handed.gltf")
+	_anim = CharAnim.load_rig(_visual, look_model, "res://assets/characters/sword_1handed.gltf")
+	if tint != Color.WHITE:
+		var mat: StandardMaterial3D = _anim.body_meshes[0].mesh.surface_get_material(0).duplicate()
+		mat.albedo_color = tint
+		for mi in _anim.body_meshes:
+			mi.material_override = mat
 
 	_sweep = ShapeCast3D.new()
 	var box := BoxShape3D.new()
@@ -276,6 +286,8 @@ func _try(action: String) -> bool:
 
 ## A raw hit from nobody in particular; it cannot be guarded.
 func receive_hit(damage: float, impact: float) -> String:
+	if safe:
+		return ""
 	if invulnerable():
 		hurt.emit("dodged")
 		return "dodged"
@@ -283,6 +295,8 @@ func receive_hit(damage: float, impact: float) -> String:
 
 
 func receive_attack(from: Node3D, attack: String) -> String:
+	if safe:
+		return ""
 	if invulnerable():
 		hurt.emit("dodged")
 		return "dodged"

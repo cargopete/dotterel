@@ -4,6 +4,8 @@ extends Node
 
 ## Options or Cross on a pad that belongs to nobody.
 signal join_requested(device: int)
+## Any other button on such a pad.
+signal spare_pressed(device: int)
 
 var sources: Array[PlayerInput] = []
 
@@ -20,6 +22,12 @@ func add_source(source: PlayerInput) -> void:
 	_share_out()
 
 
+## Lets `source`'s pad go spare.
+func remove_source(source: PlayerInput) -> void:
+	sources.erase(source)
+	_share_out()
+
+
 ## The source that takes `event`, or null.
 func source_for(event: InputEvent) -> PlayerInput:
 	for source in sources:
@@ -28,11 +36,11 @@ func source_for(event: InputEvent) -> PlayerInput:
 	return null
 
 
-## One line for each player waiting on a pad.
-func notice() -> String:
+## One line for each player waiting on a pad, or for the one in `slot` alone.
+func notice(slot := -1) -> String:
 	var lines := PackedStringArray()
 	for source in sources:
-		if source.lost and source.last_used == PlayerInput.JOYPAD:
+		if source.lost and source.last_used == PlayerInput.JOYPAD and slot in [-1, source.slot]:
 			lines.append("Reconnect controller %d" % (source.slot + 1))
 	return "\n".join(lines)
 
@@ -46,6 +54,10 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event.button_index in [JOY_BUTTON_START, JOY_BUTTON_A]:
 			join_requested.emit(event.device)
+			# The press only joins.
+			get_viewport().set_input_as_handled()
+		else:
+			spare_pressed.emit(event.device)
 		return
 	for source in sources:
 		source.note(event)

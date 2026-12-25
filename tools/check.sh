@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cargo tests, the gdext build, then the headless Godot smoke, quest, dialogue, journal, fight, steering,
 # movement, day/night, loot, cooking, per-player input, co-op state, state, ambusher, inn, desktop,
-# save-file, split-screen, interface, world contract and quest dead-end tests.
+# save-file, split-screen, drop-in, world contract and quest dead-end tests.
 # `check.sh --scan-log FILE` only checks a saved Godot log for errors; gate.sh uses it too.
 set -euo pipefail
 
@@ -104,6 +104,7 @@ run prompt
 # This one loads a missing and a truncated save on purpose.
 run saves 'load failed: No such file or directory \(os error 2\)' 'load failed: decode: .*'
 run coop_split
+run coop_join
 run ui
 run world_contract
 # Quest dead ends, one game per file so that one cannot leave state for the next.

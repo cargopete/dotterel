@@ -86,6 +86,27 @@ impl Sim {
         actor
     }
 
+    /// Takes a partner out of play. Their character stays in the sim and in saves until
+    /// `add_player` brings them back. P1 cannot leave.
+    pub fn remove_player(&mut self, actor: ActorId) -> bool {
+        match self.index_of(actor) {
+            Some(i) if i > 0 && self.players[i].joined => {
+                self.players[i].joined = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The partner `add_player` would bring back, if any.
+    pub fn waiting_player(&self) -> Option<ActorId> {
+        self.players
+            .iter()
+            .skip(1)
+            .find(|c| !c.joined)
+            .map(|c| c.actor)
+    }
+
     pub(crate) fn index_of(&self, actor: ActorId) -> Option<usize> {
         self.players.iter().position(|c| c.actor == actor)
     }
@@ -384,5 +405,20 @@ mod tests {
         assert_eq!(loaded.players[1].needs.food, 1.0);
         assert_eq!(loaded.needs, sim.players[0].needs);
         assert!(loaded.taken.contains(&7));
+    }
+
+    #[test]
+    fn a_partner_who_leaves_waits_with_their_kit_and_comes_back() {
+        let mut sim = Sim::default();
+        let p1 = sim.spawn(ActorKind::Player);
+        let p2 = sim.add_player("Elia");
+        assert!(!sim.remove_player(p1));
+        assert_eq!(sim.waiting_player(), None);
+        assert!(sim.remove_player(p2));
+        assert!(!sim.remove_player(p2));
+        assert_eq!(sim.waiting_player(), Some(p2));
+        assert_eq!(sim.add_player("Someone else"), p2);
+        assert_eq!(sim.character(p2).unwrap().name, "Elia");
+        assert_eq!(sim.waiting_player(), None);
     }
 }

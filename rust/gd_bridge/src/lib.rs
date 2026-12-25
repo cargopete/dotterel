@@ -113,6 +113,24 @@ impl SimWorld {
         self.sim.add_player(&name.to_string()).into()
     }
 
+    /// Takes a partner out of play, keeping their character for `add_player`.
+    #[func]
+    fn remove_player(&mut self, player: i64) -> bool {
+        self.sim.remove_player(id(player))
+    }
+
+    /// The actor id of a partner who has left or was loaded from a save and has not rejoined, or 0.
+    #[func]
+    fn waiting_player(&self) -> i64 {
+        self.sim.waiting_player().map_or(0, i64::from)
+    }
+
+    #[func]
+    fn player_name(&self, player: i64) -> GString {
+        self.character(player)
+            .map_or_else(GString::new, |c| GString::from(c.name.as_str()))
+    }
+
     /// Actor ids of the players in the game, P1 first. A saved character who has not rejoined is
     /// left out.
     #[func]
