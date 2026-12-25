@@ -23,10 +23,11 @@ pub enum ItemId {
     Bread,
     Stew,
     Bedroll,
+    TallyBook,
 }
 
 impl ItemId {
-    pub const ALL: [ItemId; 11] = [
+    pub const ALL: [ItemId; 12] = [
         ItemId::Ration,
         ItemId::Water,
         ItemId::Firewood,
@@ -38,6 +39,7 @@ impl ItemId {
         ItemId::Bread,
         ItemId::Stew,
         ItemId::Bedroll,
+        ItemId::TallyBook,
     ];
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -52,6 +54,8 @@ pub enum Category {
     Medicine,
     Material,
     Gear,
+    /// Belongs to a quest, so no robber wants it: it stays with you through a defeat.
+    Quest,
 }
 
 impl Category {
@@ -62,6 +66,7 @@ impl Category {
             Category::Medicine => "medicine",
             Category::Material => "material",
             Category::Gear => "gear",
+            Category::Quest => "quest",
         }
     }
 }
@@ -127,6 +132,11 @@ pub fn pack(id: PackId) -> &'static PackDef {
     PACKS.iter().find(|d| d.id == id).expect("pack def")
 }
 
+/// The most the player can ever bear: the pouch and the largest pack.
+pub fn max_capacity() -> f32 {
+    POUCH_CAPACITY + PACKS.iter().map(|p| p.capacity).fold(0.0, f32::max)
+}
+
 pub fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.iter()
         .zip(b)
@@ -148,7 +158,8 @@ impl Container {
         self.items
             .iter()
             .map(|(id, n)| item(*id).weight * *n as f32)
-            .sum()
+            // Not `sum()`: an empty float sum is -0.0, which prints as "-0.0 kg".
+            .fold(0.0, |total, w| total + w)
     }
 
     pub fn count(&self, id: ItemId) -> u32 {
@@ -441,8 +452,11 @@ impl Inventory {
             .map_or(0.0, |p| p.contents.weight() / pack(p.id).capacity)
     }
 
+    /// Empties the pouch of everything but quest items and a bedroll: there is no other to be had.
     pub fn rob_pouch(&mut self) {
-        self.pouch = Container::default();
+        let kept = |id: &ItemId| *id == ItemId::Bedroll || item(*id).category == Category::Quest;
+        self.pouch.items.retain(|id, _| kept(id));
+        self.pouch.made.retain(|id, _| kept(id));
     }
 
     pub fn summary(&self) -> String {
@@ -496,6 +510,16 @@ mod tests {
         assert_eq!(inv.pouch.count(ItemId::Firewood), 3, "pouch full at 5 kg");
         assert!(inv.take(ItemId::Firewood, 5));
         assert_eq!(inv.count(ItemId::Firewood), 3);
+    }
+
+    #[test]
+    fn robbers_leave_quest_items() {
+        let mut inv = Inventory::starting();
+        assert!(inv.add(ItemId::TallyBook, 1));
+        assert!(inv.add(ItemId::Bread, 1));
+        inv.rob_pouch();
+        assert_eq!(inv.pouch.items, BTreeMap::from([(ItemId::TallyBook, 1)]));
+        assert!(inv.pouch.made.is_empty());
     }
 
     #[test]

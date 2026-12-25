@@ -5,7 +5,8 @@ const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
 LMB or F swing   RMB or K guard; raise it when he lights up to parry
 E talk, pick up, loot, cook   I or Tab inventory   J journal   G pack down or up
 1 eat   2 drink   C fire   R rest   E at a bed or bedroll to sleep
-F5 save   F9 load   M mute   F1 hide this   Esc release mouse"""
+P or F5 save   L or F9 load   H or F1 hide this
+M mute   V camera   Esc release mouse   X quit"""
 const TARGET_RANGE := 16.0
 const EFFECT_COLOURS := {
 	"Warmed": Color(0.75, 0.36, 0.1),
@@ -15,9 +16,13 @@ const EFFECT_COLOURS := {
 
 var sim: SimWorld
 var player: Player
+var router: InputRouter
 ## Returns the live Array[Bandit].
 var bandits: Callable
+## Returns what E would do now, or "".
+var prompt: Callable
 
+var _prompt: Label
 var _health: Bar
 var _stamina: Bar
 var _guard: Bar
@@ -29,6 +34,7 @@ var _fatigue: Bar
 var _fatigue_label: Label
 var _tracker: Label
 var _help: Label
+var _notice: Label
 var _message: Label
 var _message_t := 0.0
 var _target_box: VBoxContainer
@@ -122,6 +128,22 @@ func _ready() -> void:
 	_help = _make_label(foot, 16)
 	_help.text = HELP
 
+	_notice = _make_label(self, 30)
+	_notice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_notice.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_prompt = _make_label(self, 24)
+	_prompt.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_prompt.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_prompt.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	# All four: the preset alone keeps the label where it was, in the top left.
+	_prompt.offset_left = 0
+	_prompt.offset_right = 0
+	_prompt.offset_top = -200
+	_prompt.offset_bottom = -200
+
 	player.hurt.connect(_on_hurt)
 
 
@@ -129,6 +151,9 @@ func _make_label(parent: Node, font_size: int) -> Label:
 	var l := Label.new()
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	# A dark rim, so small white text still reads over plaster and sky.
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("outline_size", 5)
 	parent.add_child(l)
 	return l
 
@@ -166,7 +191,7 @@ func _update_tracker() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("toggle_help"):
+	if player.input.event_pressed(event, "toggle_help"):
 		_help.visible = not _help.visible
 
 
@@ -177,7 +202,7 @@ func _on_hurt(result: String) -> void:
 	_pain.color.a = 0.18
 	if player.dodging() and sim.modifiers()[2] < 0.5 and not _told_about_pack:
 		_told_about_pack = true
-		flash("The pack drags at your dodge. G drops it.")
+		flash("The pack drags at your dodge. %s drops it." % Glyphs.label("drop_pack", player.input))
 
 
 ## The nearest bandit who has noticed the player.
@@ -206,13 +231,22 @@ func _update_food() -> void:
 			(badge.get_child(0) as Label).text = "%s %d:%02d" % [effect, left[effect] / 60, left[effect] % 60]
 	var spoiled := sim.spoiled()
 	if spoiled > _spoiled:
-		flash("Some of your food has spoiled.")
+		# Time has just passed, so what is on screen may be what passed it: add to it.
+		var note := "Some of your food has spoiled."
+		var shown := _message.text if _message_t > 0.0 else ""
+		if not shown.ends_with(note):
+			shown = note if shown.is_empty() else "%s\n%s" % [shown, note]
+		flash(shown)
 	_spoiled = spoiled
 
 
 func _process(delta: float) -> void:
+	_help.text = Glyphs.pad_help() if Glyphs.uses_pad(player.input) else HELP
+	_notice.text = router.notice() if router else ""
 	_update_food()
 	_update_tracker()
+	_prompt.text = prompt.call()
+	_prompt.visible = _prompt.text != ""
 	_message_t -= delta
 	_message.visible = _message_t > 0.0
 	_pain.color.a = move_toward(_pain.color.a, 0.0, 0.8 * delta)

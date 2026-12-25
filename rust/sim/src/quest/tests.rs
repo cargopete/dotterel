@@ -325,3 +325,420 @@ fn the_journal_lists_quests_and_the_tracked_choice_is_saved() {
     assert!(loaded.report_event(Event::Talk("reeve")));
     assert_eq!(loaded.tracked_quest().as_deref(), Some("other_hearth"));
 }
+
+#[test]
+fn starting_a_quest_does_not_move_the_tracker() {
+    let mut sim = at_the_road();
+    let earlier = SAMPLE
+        .replace("cold_hearth", "a_hearth")
+        .replace("A Cold Hearth", "Another");
+    sim.load_quests(&earlier).unwrap();
+    sim.start_quest("a_hearth").unwrap();
+    assert_eq!(sim.tracked_quest().as_deref(), Some("cold_hearth"));
+}
+
+const DELIVERY: &str = r#"{ "id": "q", "title": "Q", "start": "a", "stages": [
+    { "id": "a", "objectives": [{ "id": "t", "type": "flag", "flag": "hand_over" }],
+      "next": [{ "to": "b", "takes": { "firewood": 3 } }] },
+    { "id": "b", "outcome": "complete", "rewards": { "coin": 4 } }
+] }"#;
+
+#[test]
+fn a_transition_takes_what_it_names_once() {
+    let mut sim = Sim::default();
+    sim.load_quests(DELIVERY).unwrap();
+    let wood = sim.inventory.count(ItemId::Firewood);
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::SetFlag("hand_over", true));
+    assert_eq!(sim.journal.quests["q"].status, QuestStatus::Completed);
+    assert_eq!(sim.inventory.count(ItemId::Firewood), wood - 3);
+    sim.tick(0.1);
+    assert_eq!(sim.inventory.count(ItemId::Firewood), wood - 3);
+    assert_eq!(sim.journal.coin, 4);
+}
+
+#[test]
+fn a_transition_waits_until_it_can_be_paid() {
+    let mut sim = Sim::default();
+    sim.load_quests(DELIVERY).unwrap();
+    assert!(sim.inventory.take(ItemId::Firewood, 2));
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::SetFlag("hand_over", true));
+    assert_eq!(sim.journal.quests["q"].stage, "a");
+    assert_eq!(
+        sim.inventory.count(ItemId::Firewood),
+        2,
+        "nothing is part paid"
+    );
+    assert_eq!(sim.journal.coin, 0);
+    assert!(sim.pick_up(1, ItemId::Firewood));
+    sim.tick(0.1);
+    assert_eq!(sim.journal.quests["q"].stage, "b");
+    assert_eq!(sim.inventory.count(ItemId::Firewood), 0);
+}
+
+#[test]
+fn rejects_bad_takes() {
+    let p = problems(&quest(&format!(
+        r#"{{"id":"a",{TALK},"next":[{{"to":"b","takes":{{"gem":1,"water":0}}}}]}},
+           {{"id":"b","outcome":"complete"}}"#
+    )));
+    assert!(p.contains("unknown item 'gem'"), "{p}");
+    assert!(p.contains("takes zero 'water'"), "{p}");
+}
+
+const TALLY: &str = include_str!("../../../../godot/data/quests/reeves_tally.json");
+
+/// Saves, loads into a fresh sim and loads the definitions again, as a restarted game does.
+fn reload(sim: &Sim) -> Sim {
+    let mut loaded = save::from_str(&save::to_string(sim).unwrap()).unwrap();
+    loaded.load_quests(TALLY).unwrap();
+    assert_eq!(loaded.journal, sim.journal);
+    assert_eq!(loaded.inventory, sim.inventory);
+    assert_eq!(loaded.active_objectives(), sim.active_objectives());
+    loaded
+}
+
+fn tally_stage(sim: &Sim) -> &str {
+    &sim.journal.quests["reeves_tally"].stage
+}
+
+/// Checks the stage, then optionally loses a fight there, and goes through a save either way.
+fn arrive(mut sim: Sim, stage: &str, defeated: bool) -> Sim {
+    assert_eq!(tally_stage(&sim), stage);
+    if defeated {
+        sim.defeat();
+        sim.tick(0.1);
+        assert_eq!(tally_stage(&sim), stage, "a defeat moves nothing on");
+        assert!(sim.inventory.pick_up_pack([0.0; 3]));
+    }
+    let mut sim = reload(&sim);
+    sim.tick(0.1);
+    assert_eq!(tally_stage(&sim), stage);
+    sim
+}
+
+fn kill_a_bandit(sim: &mut Sim) {
+    let b = sim.spawn(ActorKind::Bandit);
+    sim.apply_hit(b, 1000.0, 0.0).unwrap();
+}
+
+/// The whole chain, saved and loaded at every stage.
+fn play_tally(fight: bool, keep: bool, defeated: bool) {
+    let mut sim = Sim::default();
+    sim.spawn(ActorKind::Player);
+    sim.load_quests(TALLY).unwrap();
+    sim.start_quest("reeves_tally").unwrap();
+    let mut sim = arrive(sim, "ask", defeated);
+    sim.report_event(Event::Talk("innkeeper"));
+    let mut sim = arrive(sim, "search", defeated);
+    sim.report_event(Event::Reach("bandit_camp"));
+    let mut sim = arrive(sim, "camp", defeated);
+    if fight {
+        kill_a_bandit(&mut sim);
+    } else {
+        sim.report_event(Event::Reach("bandit_chest"));
+    }
+    let mut sim = arrive(sim, "found", defeated);
+    assert_eq!(sim.inventory.count(ItemId::TallyBook), 1);
+    let stew = sim.inventory.count(ItemId::Stew);
+    let choice = if keep {
+        "tally_keep"
+    } else {
+        "tally_give_reeve"
+    };
+    sim.report_event(Event::SetFlag(choice, true));
+    let end = if keep { "kept" } else { "returned" };
+    let sim = arrive(sim, end, defeated);
+
+    let j = &sim.journal;
+    assert_eq!(j.quests["reeves_tally"].status, QuestStatus::Completed);
+    assert_eq!(j.flags.contains("tally_kept"), keep);
+    assert_eq!(j.flags.contains("tally_returned"), !keep);
+    assert_eq!(j.coin, if keep { 0 } else { 15 });
+    assert_eq!(sim.inventory.count(ItemId::TallyBook), u32::from(keep));
+    if keep && !defeated {
+        assert_eq!(sim.inventory.count(ItemId::Stew), stew + 2);
+        assert!(j.owed.is_empty());
+    }
+}
+
+#[test]
+fn the_tally_plays_through_both_branches() {
+    for fight in [false, true] {
+        for keep in [false, true] {
+            play_tally(fight, keep, false);
+        }
+    }
+}
+
+#[test]
+fn the_tally_survives_a_defeat_at_every_stage() {
+    for fight in [false, true] {
+        for keep in [false, true] {
+            play_tally(fight, keep, true);
+        }
+    }
+}
+
+/// With the pouch full the book goes in the pack, which a defeat leaves on the ground.
+#[test]
+fn a_book_in_a_dropped_pack_waits_for_the_pack() {
+    for (choice, end) in [("tally_give_reeve", "returned"), ("tally_keep", "kept")] {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        sim.load_quests(TALLY).unwrap();
+        // 2 kg of starting pouch and three bundles fill its 5 kg.
+        for pickup in 0..3 {
+            assert!(sim.pick_up(pickup, ItemId::Firewood));
+        }
+        sim.start_quest("reeves_tally").unwrap();
+        sim.report_event(Event::Talk("innkeeper"));
+        sim.report_event(Event::Reach("bandit_camp"));
+        sim.report_event(Event::Reach("bandit_chest"));
+        assert_eq!(sim.inventory.pouch.count(ItemId::TallyBook), 0);
+        sim.defeat();
+        sim.report_event(Event::SetFlag(choice, true));
+        let mut sim = reload(&sim);
+        sim.tick(0.1);
+        assert_eq!(tally_stage(&sim), "found", "{choice}: out of reach");
+        assert!(sim.inventory.pick_up_pack([0.0; 3]));
+        sim.tick(0.1);
+        assert_eq!(tally_stage(&sim), end);
+    }
+}
+
+/// A started quest "q" whose first stage is `a`, ending in a stage "end".
+fn started(a: &str) -> Sim {
+    let mut sim = Sim::default();
+    sim.load_quests(&quest(&format!(
+        r#"{a},{{"id":"end","outcome":"complete"}}"#
+    )))
+    .unwrap();
+    sim.start_quest("q").unwrap();
+    sim
+}
+
+fn drop_wood(sim: &mut Sim) {
+    let n = sim.inventory.count(ItemId::Firewood);
+    assert!(sim.inventory.take(ItemId::Firewood, n));
+}
+
+#[test]
+fn a_talk_without_the_goods_does_not_count_later() {
+    let talk = r#"{"id":"t","type":"talk","npc":"reeve"}"#;
+    let wood = r#"{"id":"c","type":"collect","item":"firewood","count":6}"#;
+    let cond = r#"[{"type":"item","item":"firewood","count":6}]"#;
+    let stages = [
+        format!(r#"{{"id":"a","objectives":[{wood},{talk}],"next":[{{"to":"end"}}]}}"#),
+        format!(r#"{{"id":"a","objectives":[{talk}],"next":[{{"to":"end","when":{cond}}}]}}"#),
+        format!(
+            r#"{{"id":"a","objectives":[{talk}],"next":[{{"to":"end","takes":{{"firewood":6}}}}]}}"#
+        ),
+        format!(
+            r#"{{"id":"a","mode":"any","objectives":[{talk},{{"id":"f","type":"flag","flag":"other"}}],
+                "next":[{{"to":"end","when":[{{"type":"done","objective":"t"}}],"takes":{{"firewood":6}}}},
+                        {{"to":"end","when":[{{"type":"done","objective":"f"}}]}}]}}"#
+        ),
+    ];
+    for stage in stages {
+        let mut sim = started(&stage);
+        drop_wood(&mut sim);
+        assert!(!sim.report_event(Event::Talk("reeve")), "{stage}");
+        assert!(sim.inventory.add(ItemId::Firewood, 6));
+        sim.tick(0.1); // nowhere near the reeve
+        assert_eq!(sim.journal.quests["q"].stage, "a", "{stage}");
+        assert!(sim.report_event(Event::Talk("reeve")), "{stage}");
+        assert_eq!(sim.journal.quests["q"].stage, "end", "{stage}");
+    }
+}
+
+#[test]
+fn two_talks_with_the_goods_in_hand_both_count() {
+    let mut sim = started(
+        r#"{"id":"a","objectives":[{"id":"x","type":"talk","npc":"x"},{"id":"y","type":"talk","npc":"y"}],
+            "next":[{"to":"end","takes":{"firewood":1}}]}"#,
+    );
+    assert!(sim.report_event(Event::Talk("x")));
+    assert!(sim.report_event(Event::Talk("y")));
+    assert_eq!(sim.journal.quests["q"].stage, "end");
+}
+
+#[test]
+fn an_any_stage_can_still_ask_for_two_talks() {
+    let mut sim = started(
+        r#"{"id":"a","mode":"any",
+            "objectives":[{"id":"x","type":"talk","npc":"x"},{"id":"y","type":"talk","npc":"y"}],
+            "next":[{"to":"end","when":[{"type":"done","objective":"x"},{"type":"done","objective":"y"}]}]}"#,
+    );
+    assert!(sim.report_event(Event::Talk("x")));
+    assert!(sim.report_event(Event::Talk("y")));
+    assert_eq!(sim.journal.quests["q"].stage, "end");
+}
+
+const WAITING: &str = r#"{"id":"q","title":"Q","start":"a","stages":[
+    {"id":"a","rewards":{"coin":2},"objectives":[{"id":"t","type":"talk","npc":"n"}],"next":[{"to":"b"}]},
+    {"id":"b","objectives":[{"id":"u","type":"talk","npc":"m"}],"next":[{"to":"end"}]},
+    {"id":"end","outcome":"complete"}]}"#;
+
+/// Waiting in stage "b" of `WAITING`, then saved and loaded with `json` as the definitions.
+fn reloaded_with(json: &str) -> Sim {
+    let mut sim = Sim::default();
+    sim.load_quests(WAITING).unwrap();
+    sim.start_quest("q").unwrap();
+    sim.report_event(Event::Talk("n"));
+    let mut loaded = save::from_str(&save::to_string(&sim).unwrap()).unwrap();
+    loaded.load_quests(json).unwrap();
+    loaded.tick(0.1);
+    loaded.tick(0.1);
+    loaded
+}
+
+#[test]
+fn a_vanished_stage_goes_back_to_the_start_and_says_so() {
+    let sim = reloaded_with(&WAITING.replace(r#""b""#, r#""b2""#));
+    let p = &sim.journal.quests["q"];
+    assert_eq!((p.stage.as_str(), p.status), ("a", QuestStatus::Active));
+    assert_eq!(sim.active_objectives()[0].id, "t");
+    assert_eq!(sim.journal.coin, 2, "the start reward is not paid twice");
+    assert_eq!(sim.quest_warnings.len(), 1, "{:?}", sim.quest_warnings);
+    assert!(sim.quest_warnings[0].contains("stage 'b'"));
+}
+
+#[test]
+fn a_removed_quest_keeps_its_progress_and_says_so() {
+    let mut sim = reloaded_with(&WAITING.replace(r#""id":"q""#, r#""id":"other""#));
+    let p = &sim.journal.quests["q"];
+    assert_eq!((p.stage.as_str(), p.status), ("b", QuestStatus::Active));
+    assert_eq!(sim.quest_warnings.len(), 1, "{:?}", sim.quest_warnings);
+    assert!(sim.quest_warnings[0].contains("'q'"));
+    sim.load_quests(WAITING).unwrap();
+    sim.report_event(Event::Talk("m"));
+    assert_eq!(sim.journal.quests["q"].status, QuestStatus::Completed);
+}
+
+#[test]
+fn a_stage_that_became_final_is_settled() {
+    let sim = reloaded_with(
+        r#"{"id":"q","title":"Q","start":"b","stages":[
+            {"id":"b","outcome":"complete","rewards":{"coin":9}}]}"#,
+    );
+    assert_eq!(sim.journal.quests["q"].status, QuestStatus::Completed);
+    assert_eq!(sim.journal.coin, 2 + 9, "paid once");
+}
+
+/// Problems with a quest whose stage "a" is `a`, followed by final stages "b" and "c".
+fn stage_problems(a: &str) -> String {
+    let q = quest(&format!(
+        r#"{a},{{"id":"b","outcome":"complete"}},{{"id":"c","outcome":"fail"}}"#
+    ));
+    let mut book = QuestBook::default();
+    book.load(&q)
+        .err()
+        .map_or_else(String::new, |e| e.problems().join("\n"))
+}
+
+#[test]
+fn rejects_more_than_can_be_carried() {
+    let collect = |items: &str| {
+        stage_problems(&format!(
+            r#"{{"id":"a","objectives":[{items}],"next":[{{"to":"b"}},{{"to":"c","when":[{{"type":"flag","flag":"x"}}]}}]}}"#
+        ))
+    };
+    let wood = |n| format!(r#"{{"id":"w","type":"collect","item":"firewood","count":{n}}}"#);
+    let water = r#"{"id":"h","type":"collect","item":"water","count":30}"#;
+    // 5 kg of pouch and 50 of pack, and one last load may go over.
+    assert!(!collect(&wood(55)).contains("carried"));
+    assert!(collect(&wood(56)).contains("carried"));
+    assert!(collect(&format!("{},{water}", wood(30))).contains("carried"));
+    for t in [
+        r#""takes":{"firewood":1000}"#,
+        r#""when":[{"type":"item","item":"firewood","count":1000}]"#,
+    ] {
+        let p = stage_problems(&format!(
+            r#"{{"id":"a",{TALK},"next":[{{"to":"b",{t}}},{{"to":"c"}}]}}"#
+        ));
+        assert!(p.contains("carried"), "{t}: {p}");
+    }
+}
+
+#[test]
+fn rejects_contradictory_conditions() {
+    let p = stage_problems(&format!(
+        r#"{{"id":"a",{TALK},"next":[{{"to":"b","when":[{{"type":"flag","flag":"x"}},{{"type":"flag","flag":"x","value":false}}]}},{{"to":"c"}}]}}"#
+    ));
+    assert!(p.contains("both set and unset"), "{p}");
+}
+
+#[test]
+fn rejects_a_transition_that_an_earlier_one_always_beats() {
+    let two = |mode: &str, first: &str, second: &str| {
+        stage_problems(&format!(
+            r#"{{"id":"a","mode":"{mode}",{TALK},"next":[{{"to":"b"{first}}},{{"to":"c"{second}}}]}}"#
+        ))
+    };
+    let flag = r#","when":[{"type":"flag","flag":"x"}]"#;
+    let done = r#","when":[{"type":"done","objective":"t"}]"#;
+    let few = r#","when":[{"type":"item","item":"firewood","count":2}]"#;
+    let many = r#","when":[{"type":"item","item":"firewood","count":3}]"#;
+    let pay = r#","takes":{"firewood":3}"#;
+    for (mode, a, b) in [
+        ("all", "", flag),
+        ("any", "", done),
+        ("all", done, flag),
+        ("all", flag, flag),
+        ("all", few, many),
+        ("all", few, pay),
+    ] {
+        let p = two(mode, a, b);
+        assert!(p.contains("never taken"), "{mode} {a} {b}: {p}");
+    }
+    for (mode, a, b) in [
+        ("all", flag, ""),
+        ("any", done, flag),
+        ("all", many, few),
+        ("all", pay, ""),
+        ("all", pay, few),
+    ] {
+        assert_eq!(two(mode, a, b), "", "{mode} {a} {b}");
+    }
+}
+
+/// A chain of `n` stages. `back` adds a second transition from every stage to the first.
+fn chain(n: usize, back: bool) -> String {
+    let mut stages: Vec<String> = (0..n)
+        .map(|i| {
+            let id = if i == 0 { "a".into() } else { format!("s{i}") };
+            let next = format!("s{}", i + 1);
+            let back = if back {
+                r#"{"to":"a","when":[{"type":"flag","flag":"x"}]},"#
+            } else {
+                ""
+            };
+            format!(r#"{{"id":"{id}",{TALK},"next":[{back}{{"to":"{next}"}}]}}"#)
+        })
+        .collect();
+    stages.push(format!(r#"{{"id":"s{n}","outcome":"complete"}}"#));
+    quest(&stages.join(","))
+}
+
+/// A recursive walk aborts the process here on a test thread's small stack.
+#[test]
+fn a_very_long_chain_loads() {
+    QuestBook::default().load(&chain(40_000, false)).unwrap();
+}
+
+#[test]
+fn the_error_for_a_very_broken_file_stays_short() {
+    let mut book = QuestBook::default();
+    let e = book.load(&chain(5_000, true)).unwrap_err();
+    let text = e.to_string();
+    assert!(text.len() < 10_000, "{} bytes", text.len());
+    assert!(text.contains("cycle a -> a"), "{text}");
+    assert!(text.contains("more problems"), "{text}");
+    assert!(
+        text.contains("more) ->"),
+        "a long cycle names its ends: {text}"
+    );
+    assert!(e.problems().len() <= 51);
+}

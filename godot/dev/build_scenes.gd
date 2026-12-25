@@ -1,10 +1,20 @@
 extends SceneTree
 ## Dev tool: assembles the modular scenes under res://scenes from the CC0 pieces in res://assets.
 ## Run from godot/:  godot --headless --import && godot --headless -s res://dev/build_scenes.gd
+## and then dev/bake_navmesh.gd, so the bandit's ground matches the new village.
 ## It only places and wires finished artist-made models; it generates no scenery geometry.
 
 const MV := "res://assets/medieval_village/%s.gltf"
 const WOOD := "res://assets/props/Wood.jpg"
+## The inner face and top of the bridge model's parapets, in metres from the middle of the deck.
+const PARAPET_X := 1.31
+const PARAPET_HEIGHT := 0.9
+## Over each parapet an unseen barrier stands this high, out of a jump's reach. It is on the third
+## collision layer, which only the player's body looks at: not the camera, a blade or a line of sight.
+const GUARD_HEIGHT := 4.0
+const GUARD_LAYER := 4
+## Walls stand this far out, just inside the terrain's edge at 128.
+const BOUND := 127.0
 
 var _wood: StandardMaterial3D
 
@@ -39,6 +49,45 @@ func _save(root_node: Node, path: String) -> void:
 
 func _scene(path: String) -> Node3D:
 	return load(path).instantiate()
+
+
+## Adds a world-layer box to `body`.
+func _box(body: StaticBody3D, size: Vector3, at: Vector3) -> void:
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	cs.shape = box
+	cs.position = at
+	body.add_child(cs)
+
+
+## Gives `root_node` a box round the part of `mesh` between the heights `from` and `to`, standing
+## from the ground to `height`.
+func _solid(root_node: Node3D, mesh: Mesh, xf: Transform3D, from: float, to: float, height: float) -> void:
+	var box := AABB()
+	var first := true
+	var faces := mesh.get_faces()
+	for i in range(0, faces.size(), 3):
+		var a := xf * faces[i]
+		var ab := xf * faces[i + 1] - a
+		var ac := xf * faces[i + 2] - a
+		# Points across the face, not just its corners: a long pole has none part way up.
+		for u in 21:
+			for v in 21 - u:
+				var p := a + ab * (u / 20.0) + ac * (v / 20.0)
+				if p.y < from or p.y > to:
+					continue
+				if first:
+					box = AABB(p, Vector3.ZERO)
+					first = false
+				box = box.expand(p)
+	var body: StaticBody3D = root_node.get_node_or_null("Collider")
+	if body == null:
+		body = StaticBody3D.new()
+		body.name = "Collider"
+		root_node.add_child(body)
+	var c := box.get_center()
+	_box(body, Vector3(box.size.x, height, box.size.z), Vector3(c.x, height * 0.5, c.z))
 
 
 # ---------------------------------------------------------------- buildings
@@ -149,7 +198,7 @@ func _wood_material() -> StandardMaterial3D:
 
 ## Wraps the first mesh of a CC0 model in its own scene, with `mat` on every surface, scaled so the
 ## model is `height` metres tall and standing on the origin.
-func _prop(name: String, glb: String, height: float, mats: Array = []) -> void:
+func _prop(name: String, glb: String, height: float, mats: Array = [], solid := true) -> void:
 	var inst: Node3D = load("res://assets/props/%s.glb" % glb).instantiate()
 	var mi: MeshInstance3D = inst.find_children("*", "MeshInstance3D", true, false)[0]
 	var mesh: Mesh = mi.mesh.duplicate()
@@ -171,6 +220,8 @@ func _prop(name: String, glb: String, height: float, mats: Array = []) -> void:
 	out.name = "Model"
 	out.transform = Transform3D(xf.basis * s, Vector3(-(corners.position.x + corners.size.x * 0.5) * s, -corners.position.y * s, -(corners.position.z + corners.size.z * 0.5) * s))
 	root.add_child(out)
+	if solid:
+		_solid(root, mesh, out.transform, -0.1, height + 0.1, height)
 	box = corners
 	_save(root, "res://scenes/props/%s.tscn" % name.to_snake_case())
 
@@ -181,7 +232,7 @@ func _lamp(name: String, glb: String) -> void:
 	iron.albedo_texture = load(WOOD)
 	iron.albedo_color = Color(0.45, 0.36, 0.3)
 	iron.roughness = 0.8
-	_prop(name, glb, 3.4, [iron])
+	_prop(name, glb, 3.4, [iron], false)
 	var packed: PackedScene = load("res://scenes/props/%s.tscn" % name.to_snake_case())
 	var r: Node3D = packed.instantiate()
 	var light := OmniLight3D.new()
@@ -192,6 +243,10 @@ func _lamp(name: String, glb: String) -> void:
 	light.omni_attenuation = 1.6
 	light.position = Vector3(0, 2.7, 0)
 	r.add_child(light)
+	# The flared foot and the post above it. The lantern's arm is over head height.
+	var model: MeshInstance3D = r.get_node("Model")
+	_solid(r, model.mesh, model.transform, 0.0, 0.6, 0.6)
+	_solid(r, model.mesh, model.transform, 0.8, 1.4, 3.4)
 	_save(r, "res://scenes/props/%s.tscn" % name.to_snake_case())
 
 
@@ -255,11 +310,25 @@ func _bridge() -> void:
 	body.collision_layer = 1
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(3.6, 0.4, 14.6)
+	# Thin enough to leave a man room to stand on the river bed: at 0.4 he was wedged under it.
+	box.size = Vector3(3.6, 0.2, 14.6)
 	cs.shape = box
-	cs.position = Vector3(0, -0.2, 0)
+	cs.position = Vector3(0, -0.1, 0)
 	body.add_child(cs)
+	for side: float in [-1.0, 1.0]:
+		var half_deck := box.size.x * 0.5
+		_box(body, Vector3(half_deck - PARAPET_X, PARAPET_HEIGHT, box.size.z),
+			Vector3(side * (PARAPET_X + half_deck) * 0.5, PARAPET_HEIGHT * 0.5, 0))
 	r.add_child(body)
+	var guard := StaticBody3D.new()
+	guard.name = "JumpGuard"
+	guard.collision_layer = GUARD_LAYER
+	guard.collision_mask = 0
+	for side: float in [-1.0, 1.0]:
+		var half_deck := box.size.x * 0.5
+		_box(guard, Vector3(half_deck - PARAPET_X, GUARD_HEIGHT, box.size.z),
+			Vector3(side * (PARAPET_X + half_deck) * 0.5, GUARD_HEIGHT * 0.5, 0))
+	r.add_child(guard)
 	_save(r, "res://scenes/landmarks/stone_bridge.tscn")
 
 
@@ -297,6 +366,26 @@ func _water_scene() -> void:
 	r.position.y = -1.0
 	r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_save(r, "res://scenes/terrain/water.tscn")
+
+
+func _fence() -> void:
+	var root_node := Node3D.new()
+	root_node.name = "WoodenFence"
+	var model := _piece("Prop_WoodenFence_Single")
+	root_node.add_child(model)
+	var mi: MeshInstance3D = model.find_children("*", "MeshInstance3D", true, false)[0]
+	_solid(root_node, mi.mesh, mi.transform, -0.1, 0.9, mi.mesh.get_aabb().end.y)
+	_save(root_node, "res://scenes/props/wooden_fence.tscn")
+
+
+## Walls round the edge of the terrain, so nobody walks off it.
+func _bounds(parent: Node3D) -> void:
+	var body := StaticBody3D.new()
+	body.name = "Bounds"
+	for side: float in [-1.0, 1.0]:
+		_box(body, Vector3(2, 100, BOUND * 2.0 + 2.0), Vector3(side * (BOUND + 1.0), 40, 0))
+		_box(body, Vector3(BOUND * 2.0 + 2.0, 100, 2), Vector3(0, 40, side * (BOUND + 1.0)))
+	parent.add_child(body)
 
 
 func _place(parent: Node3D, scene: String, x: float, z: float, yaw: float, sink := 0.0, scale := 1.0) -> Node3D:
@@ -345,8 +434,8 @@ func _village() -> void:
 		["barrel", -5.4, -8.2, 0.0], ["barrel", -4.6, -8.7, 40.0], ["barrel", -5.9, -9.0, 10.0],
 		["crate", 11.8, -8.4, 12.0], ["crate", 12.7, -8.9, -20.0], ["crate", 11.9, -7.6, 33.0],
 		["pile_of_logs", -29.0, -8.0, 4.0], ["wheel_barrow", -8.6, 3.0, 35.0], ["barrel", -9.4, 4.2, 5.0],
-		["crate", 8.6, 4.4, 20.0], ["barrel", 9.5, 4.0, 0.0], ["pile_of_logs", 29.5, -7.5, -6.0],
-		["barrel", 26.5, -7.8, 15.0], ["crate", 3.6, -4.5, 40.0],
+		["crate", 8.6, 4.4, 20.0], ["barrel", 9.5, 4.0, 0.0], ["pile_of_logs", 33.5, -7.5, -6.0],
+		["barrel", 25.3, -7.6, 15.0], ["crate", 3.6, -4.5, 40.0],
 	]
 	for e: Array in list:
 		_place(props, P % e[0], e[1], e[2], e[3])
@@ -364,17 +453,17 @@ func _village() -> void:
 	for side in [-1, 1]:
 		for k in 5:
 			var x: float = side * (5.0 + k * 2.0)
-			_place(fences, MV % "Prop_WoodenFence_Single", x, 16.3, 0.0, 0.0, 1.0)
+			_place(fences, P % "wooden_fence", x, 16.3, 0.0)
 
 	var nature := Node3D.new()
 	nature.name = "Nature"
 	r.add_child(nature)
 	var N := "res://assets/nature/%s.gltf"
-	_scatter(nature, "GrassTall", N % "Grass_Common_Tall", 1700, 11, {radius_max = 78.0, max_slope = 0.35, river_clear = 6.0, building_clear = 0.5, scale_range = Vector2(0.45, 0.95)})
-	_scatter(nature, "GrassShort", N % "Grass_Common_Short", 1800, 12, {radius_max = 70.0, max_slope = 0.4, river_clear = 5.0, building_clear = 0.3, scale_range = Vector2(0.6, 1.1)})
-	_scatter(nature, "Fern", N % "Fern_1", 80, 13, {radius_max = 90.0, river_clear = 7.0})
-	_scatter(nature, "FlowersA", N % "Flower_3_Group", 110, 14, {radius_max = 70.0, max_slope = 0.3, river_clear = 5.0, scale_range = Vector2(0.35, 0.65)})
-	_scatter(nature, "FlowersB", N % "Flower_4_Group", 110, 15, {radius_max = 70.0, max_slope = 0.3, river_clear = 5.0, scale_range = Vector2(0.35, 0.65)})
+	_scatter(nature, "GrassTall", N % "Grass_Common_Tall", 1700, 11, {radius_max = 78.0, max_slope = 0.35, river_clear = 6.0, building_clear = 0.5, scale_range = Vector2(0.45, 0.95), casts_shadow = false, chunk_size = 16.0, range_end = 40.0})
+	_scatter(nature, "GrassShort", N % "Grass_Common_Short", 1800, 12, {radius_max = 70.0, max_slope = 0.4, river_clear = 5.0, building_clear = 0.3, scale_range = Vector2(0.6, 1.1), casts_shadow = false, chunk_size = 16.0, range_end = 40.0})
+	_scatter(nature, "Fern", N % "Fern_1", 80, 13, {radius_max = 90.0, river_clear = 7.0, casts_shadow = false, chunk_size = 16.0, range_end = 40.0})
+	_scatter(nature, "FlowersA", N % "Flower_3_Group", 110, 14, {radius_max = 70.0, max_slope = 0.3, river_clear = 5.0, scale_range = Vector2(0.35, 0.65), casts_shadow = false, chunk_size = 16.0, range_end = 40.0})
+	_scatter(nature, "FlowersB", N % "Flower_4_Group", 110, 15, {radius_max = 70.0, max_slope = 0.3, river_clear = 5.0, scale_range = Vector2(0.35, 0.65), casts_shadow = false, chunk_size = 16.0, range_end = 40.0})
 	_scatter(nature, "Bushes", N % "Bush_Common", 70, 16, {scale_range = Vector2(0.6, 1.0), radius_max = 85.0, building_clear = 2.5, river_clear = 8.0})
 	_scatter(nature, "BushesFlowering", N % "Bush_Common_Flowers", 24, 17, {scale_range = Vector2(0.5, 0.85), radius_max = 70.0, building_clear = 2.5, river_clear = 8.0})
 	_scatter(nature, "Rocks1", N % "Rock_Medium_1", 12, 18, {radius_max = 100.0, max_slope = 0.9, river_clear = 4.0, scale_range = Vector2(0.45, 1.3), sink = 0.15, solid = true})
@@ -385,6 +474,7 @@ func _village() -> void:
 	_scatter(nature, "OaksC", N % "CommonTree_3", 26, 23, {radius_min = 34.0, radius_max = 125.0, building_clear = 7.0, river_clear = 10.0, scale_range = Vector2(0.9, 1.5), sink = 0.1, keep_vistas_clear = true})
 	_scatter(nature, "PinesA", N % "Pine_1", 40, 24, {radius_min = 50.0, radius_max = 125.0, min_height = 4.0, building_clear = 7.0, scale_range = Vector2(1.0, 1.7), sink = 0.2, keep_vistas_clear = true})
 	_scatter(nature, "PinesB", N % "Pine_2", 40, 25, {radius_min = 50.0, radius_max = 125.0, min_height = 4.0, building_clear = 7.0, scale_range = Vector2(1.0, 1.7), sink = 0.2, keep_vistas_clear = true})
+	_bounds(r)
 	_save(r, "res://scenes/village/village.tscn")
 
 
@@ -426,7 +516,8 @@ func _main_scene() -> void:
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
-	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 60.0
 	r.add_child(sun)
 
 	var terrain := _scene("res://scenes/terrain/terrain.tscn")
@@ -436,6 +527,11 @@ func _main_scene() -> void:
 	r.add_child(water)
 	var village := _scene("res://scenes/village/village.tscn")
 	r.add_child(village)
+	# Where the bandit can walk. Baked by dev/bake_navmesh.gd, which runs after this.
+	var navigation := NavigationRegion3D.new()
+	navigation.name = "Navigation"
+	navigation.navigation_mesh = load(NavBake.PATH)
+	r.add_child(navigation)
 	_save(r, "res://main.tscn")
 
 
@@ -451,6 +547,7 @@ func _run() -> void:
 	_lamp("StreetLamp", "StreetLamp_Hanging")
 	_skin("Monk", 1.8)
 	_bridge()
+	_fence()
 	_terrain_scene()
 	_water_scene()
 	_village()

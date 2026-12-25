@@ -2,8 +2,17 @@
 
 [ext_resource type="ArrayMesh" path="res://assets/props/Crate.res" id="1_c2erc"]
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_yyq4m"]
+size = Vector3(0.8000001, 0.8, 0.8000001)
+
 [node name="Crate" type="Node3D" unique_id=496268850]
 
 [node name="Model" type="MeshInstance3D" parent="." unique_id=420426565]
 transform = Transform3D(0.8, 0, 0, 0, 0, -0.8, 0, 0.8, 0, -4.7683717e-08, 0.4, -4.7683717e-08)
 mesh = ExtResource("1_c2erc")
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=1404639902]
+
+[node name="@CollisionShape3D@126" type="CollisionShape3D" parent="Collider" unique_id=1772157101]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.9604645e-08, 0.4, -5.9604645e-08)
+shape = SubResource("BoxShape3D_yyq4m")

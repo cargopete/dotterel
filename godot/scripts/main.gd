@@ -4,9 +4,27 @@ const SAVE_PATH := "user://camp.ron"
 const DANGER := 1.0
 const PICKUP_COUNT := 14
 const INTERACT_RANGE := 2.0
-const ROAMER_HOME := Vector3(20, 0, -25)
+## Pickups this close to the player wear their names.
+const TAG_RANGE := 7.0
+## Where the bandit stands watch: the gap east of the fourth house, where the main lane can see him.
+const ROAMER_HOME := Vector3(29, 0, -17)
+const AMBUSH_RANGE := 7.0
+## Where he sleeps, out of sight of the lane.
+const CAMP_AT := Vector3(20, 0, -25)
+## A loaded spot needs this much open ground on some side, or the player counts as shut in.
+const WAY_OUT := 1.0
+## How far a shut-in player may be moved, looking outwards in steps of this much.
+const UNSTICK_RANGE := 4.0
+const UNSTICK_STEP := 0.25
+## The new spot's ground is within this of the saved height: lower than anything to stand on top of.
+const UNSTICK_RISE := 0.4
+## Only if nothing is at about the saved height: far enough down from the top of a parapet to the
+## deck, and short of the river bed.
+const UNSTICK_DROP := 1.2
 const TALK_RANGE := 2.2
-const QUESTS := ["res://data/quests/cold_hearth.json"]
+const QUESTS := ["res://data/quests/cold_hearth.json", "res://data/quests/reeves_tally.json"]
+const TALLY := "reeves_tally"
+const CAMP_TEXT := "res://data/camp.json"
 ## South of the river by this much counts as having reached the far bank.
 const FAR_BANK_MARGIN := 8.0
 ## [dialogue file, model, meshes to hide, day spot, evening spot]; a spot is (x, z, yaw in degrees)
@@ -14,8 +32,10 @@ const FAR_BANK_MARGIN := 8.0
 const VILLAGERS := [
 	["reeve", "Mage", ["Mage_Hat"], Vector3(3.2, -7.0, -65.0), Vector3(6.5, -7.4, 0.0)],
 	["innkeeper", "Barbarian", ["Barbarian_Hat"], Vector3(10.2, 1.2, -90.0), Vector3(8.0, 2.6, -90.0)],
-	["wenna", "Rogue", [], Vector3(-2.4, 11.0, 150.0), Vector3(-6.5, 9.8, 90.0)],
+	["wenna", "Rogue", [], Vector3(-3.6, 10.8, 150.0), Vector3(-6.5, 9.8, 90.0)],
 ]
+## A key that throws away unsaved progress acts on a second press this soon after the first.
+const CONFIRM_MS := 5000
 ## What lies about near Hollin Bridge, as [item, x, z]. Their pickup ids follow the firewood's, so
 ## only ever append.
 const BRIDGE_PICKUPS := [
@@ -42,12 +62,18 @@ var inventory_panel: InventoryPanel
 var cook_menu: CookMenu
 var dialogue_panel: DialoguePanel
 var journal_panel: JournalPanel
+var router: InputRouter
 var villagers: Array[Villager] = []
+var camp: BanditCamp
+var _camp_text: Dictionary
 var sound: Soundscape
+var split_screen: SplitScreen
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
 
 var _fire_nodes: Array[Node3D] = []
+## Where those are, to notice a load or a new fire that leaves the count as it was.
+var _fire_at := PackedVector3Array()
 var _pack_node: Node3D
 var _bedroll_node: Node3D
 ## Bag id to the sack drawn for it.
@@ -56,20 +82,35 @@ var _spawn_point := Vector3(0, 0.5, 0)
 var _defeat_handled := false
 var _on_far_bank := false
 var day_night: DayNight
+## How long you watch yourself fall before waking; 0 wakes at once, and the death clip is not seen.
+const DEFEAT_S := 1.5
+var _fallen_t := 0.0
 
 ## Set to an hour (0-24) to light the world for that time instead of the sim clock, for vistas.
 var lighting_hour_override := -1.0
+## Tests point this elsewhere, so they never write over the player's own save.
+var save_path := SAVE_PATH
+## What the quit key does once confirmed. A test swaps it out.
+var quit_game := func(): get_tree().quit()
+
+var _asked := ""
+var _asked_ms := 0
 
 
 func _ready() -> void:
 	sim = SimWorld.new()
 	sim.name = "SimWorld"
 	add_child(sim)
+	# Godot seeds its own generator afresh at every launch.
+	sim.seed_rng(randi())
 	day_night = DayNight.new()
 	day_night.env = ($WorldEnvironment as WorldEnvironment).environment
 	day_night.sun = $Sun
 	day_night.lanterns = $Village/Lanterns
 	add_child(day_night)
+	if Scatter.old_look("shadows"):
+		day_night.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		day_night.sun.directional_shadow_max_distance = 110.0
 	terrain = $Terrain
 
 	sound = Soundscape.new()
@@ -81,8 +122,14 @@ func _ready() -> void:
 	player.actor_id = sim.spawn("player")
 	add_child(player)
 	player.global_position = _spawn_point
-	player.defeated.connect(_on_defeated)
+	player.hurt.connect(_on_player_hurt)
 	sound.follow_player(player)
+	split_screen = SplitScreen.new()
+	split_screen.sound = sound
+	add_child(split_screen)
+	split_screen.follow(player)
+	if "--split-debug" in OS.get_cmdline_user_args():
+		split_screen.toggle_debug.call_deferred()
 
 	dummy = Dummy.new()
 	dummy.sim = sim
@@ -100,16 +147,21 @@ func _ready() -> void:
 	for quest: String in QUESTS:
 		sim.load_quests(FileAccess.get_file_as_string(quest))
 	_place_villagers()
+	camp = BanditCamp.make(terrain, CAMP_AT)
+	add_child(camp)
+	_camp_text = JSON.parse_string(FileAccess.get_file_as_string(CAMP_TEXT))
 	spawn_bandit(_on_ground(ROAMER_HOME), false)
 
 	hud = Hud.new()
 	hud.sim = sim
 	hud.player = player
 	hud.bandits = func(): return bandits
+	hud.prompt = prompt
 	add_child(hud)
 
 	rest_menu = RestMenu.new()
 	rest_menu.sim = sim
+	rest_menu.input = player.input
 	rest_menu.danger = DANGER
 	rest_menu.rested.connect(_on_rested)
 	rest_menu.closed.connect(_on_menu_closed)
@@ -118,7 +170,9 @@ func _ready() -> void:
 
 	inventory_panel = InventoryPanel.new()
 	inventory_panel.sim = sim
-	inventory_panel.can_open = func(): return player.controls_enabled
+	inventory_panel.input = player.input
+	inventory_panel.set_down = _set_down
+	inventory_panel.can_open = func(): return player.controls_enabled and sim.is_alive(player.actor_id)
 	inventory_panel.opened.connect(_take_controls)
 	inventory_panel.closed.connect(_on_menu_closed)
 	inventory_panel.used.connect(_flash_eaten)
@@ -129,12 +183,14 @@ func _ready() -> void:
 
 	cook_menu = CookMenu.new()
 	cook_menu.sim = sim
+	cook_menu.input = player.input
 	cook_menu.cooked.connect(_on_cooked)
 	cook_menu.closed.connect(_on_menu_closed)
 	add_child(cook_menu)
 
 	dialogue_panel = DialoguePanel.new()
 	dialogue_panel.sim = sim
+	dialogue_panel.input = player.input
 	dialogue_panel.closed.connect(_on_menu_closed)
 	dialogue_panel.closed.connect(func(): hud.hush(false))
 	add_child(dialogue_panel)
@@ -142,7 +198,8 @@ func _ready() -> void:
 
 	journal_panel = JournalPanel.new()
 	journal_panel.sim = sim
-	journal_panel.can_open = func(): return player.controls_enabled
+	journal_panel.input = player.input
+	journal_panel.can_open = func(): return player.controls_enabled and sim.is_alive(player.actor_id)
 	journal_panel.opened.connect(_take_controls)
 	journal_panel.opened.connect(func(): hud.hush(true))
 	journal_panel.closed.connect(_on_menu_closed)
@@ -150,48 +207,102 @@ func _ready() -> void:
 	add_child(journal_panel)
 	player.hurt.connect(func(_result): journal_panel.close())
 
+	# Last, so that it sees each event before anything that acts on it.
+	router = InputRouter.new()
+	add_child(router)
+	router.add_source(player.input)
+	hud.router = router
+
 
 func _process(_delta: float) -> void:
 	day_night.show_hour(sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override)
+	camp.set_opened(sim.quest_stage(TALLY) in ["found", "returned", "kept"])
 	for v in villagers:
 		v.keep_hours(_evening())
+	_show_name_tags()
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	sim.set_position(player.actor_id, player.global_position)
 	bandits = bandits.filter(func(b): return is_instance_valid(b))
 	for b in bandits:
 		sim.set_position(b.actor_id, b.global_position)
 	_sync_world()
 	_report_far_bank()
+	_report_camp()
+	_report_empty_road()
+	_restock_wood()
 	if sim.is_alive(player.actor_id):
 		_defeat_handled = false
+		_fallen_t = 0.0
 	elif not _defeat_handled:
-		_on_defeated()
+		# Cold and hunger kill without a blow, so no hit has dropped him yet.
+		if _fallen_t == 0.0:
+			# A panel left open would let the fallen eat or throw things away.
+			inventory_panel.close()
+			dialogue_panel.close()
+			journal_panel.close()
+			cook_menu.close()
+			rest_menu.close()
+		player.fall()
+		_fallen_t += delta
+		if _fallen_t >= DEFEAT_S:
+			_on_defeated()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not player.controls_enabled:
+	var input := player.input
+	if not input.accepts(event):
 		return
-	if event.is_action_pressed("save"):
+	# Ahead of the controls check: the quit key also works with the rest menu open.
+	if input.event_pressed(event, "quit"):
+		if _confirmed("quit"):
+			quit_game.call()
+		else:
+			hud.flash("Press X again to quit. Unsaved progress is lost.")
+		return
+	# The fallen may load, but not save, eat or build.
+	if not player.controls_enabled or not (sim.is_alive(player.actor_id) or input.event_pressed(event, "load")):
+		return
+	if input.event_pressed(event, "save"):
 		hud.flash("Saved." if save_game() else "Save failed.")
-	elif event.is_action_pressed("load"):
-		hud.flash("Loaded." if load_game() else "No save to load.")
-	elif event.is_action_pressed("interact"):
+	elif input.event_pressed(event, "load"):
+		# L is next to K, the guard key, so unlike F9 it asks first.
+		if event is InputEventKey and event.physical_keycode == KEY_L and not _confirmed("load"):
+			hud.flash("Press L again to load. Unsaved progress is lost.")
+			return
+		if load_game():
+			hud.flash("Loaded.")
+		elif FileAccess.file_exists(save_path):
+			hud.flash("The save cannot be read. Saving keeps a copy of it and of any backup, camp.ron.bak.")
+		else:
+			hud.flash("No save to load.")
+	elif input.event_pressed(event, "interact"):
 		interact()
-	elif event.is_action_pressed("eat"):
+	elif input.event_pressed(event, "eat"):
 		eat(sim.best_food(), "Nothing fit to eat within reach.")
-	elif event.is_action_pressed("drink"):
+	elif input.event_pressed(event, "drink"):
 		drink()
-	elif event.is_action_pressed("build_fire"):
-		hud.flash("You build a fire." if sim.build_fire() else "A fire takes two firewood, within reach.")
-	elif event.is_action_pressed("drop_pack"):
+	elif input.event_pressed(event, "build_fire"):
+		hud.flash("You build a fire." if _set_down(sim.build_fire) else "A fire takes two firewood, within reach.")
+	elif input.event_pressed(event, "drop_pack"):
 		if not drop_pack() and not take_pack():
 			hud.flash("Your pack is out of reach.")
-	elif event.is_action_pressed("mute"):
+	elif input.event_pressed(event, "mute"):
 		hud.flash("Sound off." if sound.toggle_mute() else "Sound on.")
-	elif event.is_action_pressed("rest"):
+	elif input.event_pressed(event, "rest"):
 		open_rest()
+	elif input.event_pressed(event, "system"):
+		hud.flash("Hold Options: Square saves, Triangle loads, Circle mutes, Cross shows help.")
+
+
+## True on the second ask for the same thing within CONFIRM_MS.
+func _confirmed(what: String) -> bool:
+	var now := Time.get_ticks_msec()
+	var again := _asked == what and now - _asked_ms <= CONFIRM_MS
+	_asked = "" if again else what
+	_asked_ms = now
+	return again
 
 
 ## Eats or drinks one of `item`; "" means there is nothing suitable.
@@ -226,6 +337,9 @@ func _flash_eaten(item: String, result: String) -> void:
 
 
 func open_cooking() -> void:
+	if sim.enemy_near():
+		hud.flash("You cannot cook with enemies about.")
+		return
 	_take_controls()
 	cook_menu.open()
 
@@ -236,7 +350,7 @@ func _on_cooked(item: String) -> void:
 
 
 func drop_pack() -> bool:
-	if not sim.drop_pack():
+	if not _set_down(sim.drop_pack):
 		return false
 	sound.cue("pack", player.global_position)
 	hud.flash("You drop the pack.")
@@ -257,42 +371,114 @@ func _on_panel_pack_drop() -> void:
 	inventory_panel.refresh()
 
 
-## The pack first, then a bag, then whatever else lies within reach, then a villager, the bed or
-## the fire, whichever is closest.
+## What E can act on besides the pack, nearest first: the bags, the things lying about, a villager,
+## and the bed or the fire, whichever of those two is closer. Each is [distance, kind, bag id,
+## pickup index or villager].
+func _reach() -> Array:
+	var choices: Array = []
+	for id: int in sim.bag_ids():
+		if sim.bag_position(id).distance_to(player.global_position) <= INTERACT_RANGE:
+			choices.append([_flat_distance(sim.bag_position(id)), "bag", id])
+	for i in pickups.size():
+		var node := pickups[i]
+		if node.visible and node.global_position.distance_to(player.global_position) <= INTERACT_RANGE:
+			choices.append([_flat_distance(node.global_position), "pickup", i])
+	if sim.quest_stage(TALLY) == "camp" and _flat_distance(camp.chest.global_position) <= INTERACT_RANGE:
+		choices.append([_flat_distance(camp.chest.global_position), "chest", 0])
+	var bed := _bed_distance()
+	var villager := _villager_in_reach()
+	if villager:
+		choices.append([_flat_distance(villager.global_position), "talk", villager])
+	if sim.near_fire() and _fire_distance() < bed:
+		choices.append([_fire_distance(), "cook", 0])
+	elif bed < INF:
+		choices.append([bed, "rest", 0])
+	choices.sort_custom(func(a, b): return a[0] < b[0])
+	return choices
+
+
+## The line that says what E would do, or "". The pack first, then the nearest thing that can give
+## something; if none can, the nearest, and E says why not.
+func prompt() -> String:
+	if not player.controls_enabled or not sim.is_alive(player.actor_id):
+		return ""
+	var key := Glyphs.label("interact", player.input)
+	var dropped := sim.dropped_pack()
+	if dropped.size() > 0 and dropped[0].distance_to(player.global_position) <= INTERACT_RANGE:
+		return key + "   take the backpack"
+	var choices := _reach()
+	if choices.is_empty():
+		return ""
+	var at: Array = choices[0]
+	# The same limit the sim puts on picking up and looting.
+	var carry := sim.carry()
+	if carry[0] + 0.001 >= carry[1]:
+		for choice: Array in choices:
+			if choice[1] in ["chest", "talk", "cook", "rest"]:
+				at = choice
+				break
+	match at[1]:
+		"bag":
+			return key + "   loot the bag"
+		"pickup":
+			return key + "   pick up %s" % pickups[at[2]].get_meta("item")
+		"chest":
+			return key + "   search the chest"
+		"cook":
+			return key + "   cook at the fire"
+		"talk":
+			return key + "   talk to %s" % at[2].dialogue.speaker
+	return key + "   rest"
+
+
+## Does what `prompt` says. One that can give nothing, such as a bag with no room for any of it, lets
+## the next try.
 func interact() -> void:
 	if take_pack():
 		return
-	for id: int in sim.bag_ids():
-		if sim.bag_position(id).distance_to(player.global_position) > INTERACT_RANGE:
-			continue
-		var taken := sim.loot(id)
-		if taken.is_empty():
-			hud.flash("No room for any of it.")
-		else:
-			sound.cue("pickup", player.global_position)
-			hud.flash("You take %s." % ", ".join(taken))
-		return
-	for i in pickups.size():
-		var node := pickups[i]
-		if not node.visible or node.global_position.distance_to(player.global_position) > INTERACT_RANGE:
-			continue
-		var item: String = node.get_meta("item")
-		if sim.pick_up(i, item):
-			node.hide()
-			sound.cue("pickup", node.global_position)
-			hud.flash("You pick up %s." % item)
-		else:
-			hud.flash("No room for it.")
-		return
-	var bed := _bed_distance()
-	var fire := _fire_distance() if sim.near_fire() else INF
-	var villager := _villager_in_reach()
-	if villager and _flat_distance(villager.global_position) < minf(bed, fire):
-		talk_to(villager)
-	elif fire < bed:
-		open_cooking()
-	elif bed < INF:
-		open_rest()
+	var refusal := ""
+	for choice: Array in _reach():
+		var why := ""
+		match choice[1]:
+			"bag":
+				why = _loot_bag(choice[2])
+			"pickup":
+				why = _pick_up(choice[2])
+			"chest":
+				search_chest()
+			"talk":
+				talk_to(choice[2])
+			"cook":
+				open_cooking()
+			"rest":
+				open_rest()
+		if why.is_empty():
+			return
+		if refusal.is_empty():
+			refusal = why
+	if not refusal.is_empty():
+		hud.flash(refusal)
+
+
+## Each of these takes what it can and returns "", or returns why it cannot.
+func _loot_bag(id: int) -> String:
+	var taken := sim.loot(id)
+	if taken.is_empty():
+		return "No room for any of it."
+	sound.cue("pickup", player.global_position)
+	hud.flash("You take %s." % ", ".join(taken))
+	return ""
+
+
+func _pick_up(i: int) -> String:
+	var node := pickups[i]
+	var item: String = node.get_meta("item")
+	if not sim.pick_up(i, item):
+		return "No room for it."
+	node.hide()
+	sound.cue("pickup", node.global_position)
+	hud.flash("You pick up %s." % item)
+	return ""
 
 
 ## Across the ground to the bed or bedroll in reach; INF if there is neither.
@@ -341,10 +527,59 @@ func talk_to(villager: Villager) -> void:
 ## Reported on crossing over, so already being there when a quest asks for it does not count.
 func _report_far_bank() -> void:
 	var at := player.global_position
-	var there := at.z > Terrain.river_z(at.x) + FAR_BANK_MARGIN
+	var there := _is_far_bank(at)
 	if there and not _on_far_bank:
 		sim.report_event("reach", "far_bank", 1)
 	_on_far_bank = there
+
+
+func _is_far_bank(at: Vector3) -> bool:
+	return at.z > Terrain.river_z(at.x) + FAR_BANK_MARGIN
+
+
+## Reported for as long as the quest asks, so being there already counts.
+func _report_camp() -> void:
+	if sim.quest_stage(TALLY) == "search" and sim.is_alive(player.actor_id) \
+			and _flat_distance(camp.global_position) <= BanditCamp.RADIUS:
+		sim.report_event("reach", "bandit_camp", 1)
+
+
+## The other way to the book, for someone who would rather not fight, or has already.
+func search_chest() -> void:
+	sound.cue("pickup", camp.chest.global_position)
+	hud.flash(_camp_text["chest_searched"])
+	sim.report_event("reach", "bandit_chest", 1)
+
+
+## A bandit killed before the quest asked for it still leaves the road open. Looks at the bandits
+## in the scene, as ambushers removed by a defeat stay alive in the sim.
+func _report_empty_road() -> void:
+	if sim.quest_stage("cold_hearth") != "road":
+		return
+	if not bandits.any(func(b): return sim.is_alive(b.actor_id)):
+		sim.report_event("kill", "bandit", 1)
+
+
+## Fires and defeats use firewood up for good. While the reeve waits for more than is left
+## anywhere, just enough collected logs lie where they did again.
+func _restock_wood() -> void:
+	if sim.quest_stage("cold_hearth") != "wood":
+		return
+	var short := 0
+	for o: Dictionary in sim.active_objectives():
+		if o["quest"] == "cold_hearth" and o["id"] == "firewood":
+			short = o["need"] - sim.owned("firewood")
+	var taken: Array[int] = []
+	for i in pickups.size():
+		if pickups[i].get_meta("item") != "firewood":
+			continue
+		if sim.is_taken(i):
+			taken.append(i)
+		else:
+			short -= 1
+	for i in taken.slice(0, maxi(short, 0)):
+		sim.restore_pickup(i)
+		pickups[i].show()
 
 
 func _place_villagers() -> void:
@@ -377,7 +612,7 @@ func open_rest() -> void:
 
 ## `Use` on the bedroll in the inventory: unroll it here and lie down.
 func _on_bedroll_used() -> void:
-	if sim.bedroll().size() > 0 or not sim.lay_bedroll():
+	if sim.bedroll().size() > 0 or not _set_down(sim.lay_bedroll):
 		hud.flash("Your bedroll is already laid out.")
 		return
 	inventory_panel.close()
@@ -396,6 +631,20 @@ func _on_roll_up() -> void:
 		hud.flash("No room for your bedroll.")
 
 
+## Runs `action`, which leaves something where the player is, with the sim taking him to be on the
+## ground below, so that nothing is left in the air from a jump or a fall.
+func _set_down(action: Callable) -> bool:
+	var at := player.global_position
+	if not player.is_on_floor():
+		var down := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.2, at + Vector3.DOWN * 60.0, 1, [player.get_rid()])
+		var ground := get_world_3d().direct_space_state.intersect_ray(down)
+		if not ground.is_empty():
+			sim.set_position(player.actor_id, ground.position)
+	var done: bool = action.call()
+	sim.set_position(player.actor_id, at)
+	return done
+
+
 ## For a menu: the player stands and the mouse is free, while the world carries on.
 func _take_controls() -> void:
 	player.controls_enabled = false
@@ -412,7 +661,7 @@ func _on_rested(sleep: int, guard: int, repair: int) -> void:
 	match r[1]:
 		1:
 			var angle := randf() * TAU
-			spawn_bandit(_on_ground(player.global_position + Vector3(cos(angle), 0, sin(angle)) * 7.0), true)
+			spawn_bandit(ambush_spot(player.global_position, angle), true)
 			hud.flash("Ambushed after %d hours." % r[0])
 		2:
 			hud.flash("You cannot rest with enemies about.")
@@ -420,6 +669,87 @@ func _on_rested(sleep: int, guard: int, repair: int) -> void:
 			hud.flash("The cold wakes you after %d hours." % r[0])
 		_:
 			hud.flash("You rest %d hours." % r[0])
+
+
+## A place about AMBUSH_RANGE from `around`, turning from `angle`, where a man can stand: on dry
+## ground inside the world, clear of houses and of everything else solid.
+func ambush_spot(around: Vector3, angle: float) -> Vector3:
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.38
+	shape.height = 1.8
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.collision_mask = 1
+	query.exclude = [terrain.get_rid()]
+	var space := get_world_3d().direct_space_state
+	var edge := (Terrain.SIZE - 1) * 0.5 - 3.0
+	for distance: float in [AMBUSH_RANGE, AMBUSH_RANGE - 1.5, AMBUSH_RANGE + 1.5]:
+		for i in 16:
+			var a := angle + i * TAU / 16.0
+			var at := around + Vector3(cos(a), 0, sin(a)) * distance
+			var ground := Terrain.height_fn(at.x, at.z)
+			if ground < -0.3 or absf(at.x) > edge or absf(at.z) > edge \
+					or VillageLayout.footprint_distance(at.x, at.z) < 0.6:
+				continue
+			query.transform = Transform3D(Basis.IDENTITY, Vector3(at.x, ground + 1.2, at.z))
+			if space.intersect_shape(query, 1).is_empty():
+				return _on_ground(at)
+	return _on_ground(ROAMER_HOME)
+
+
+## `at` if the player can stand there and walk away, else the nearest spot where they can. A save
+## records only a position, and what was open ground when it was written may be solid now.
+func open_spot(at: Vector3) -> Vector3:
+	if _can_leave(at):
+		return at
+	var space := get_world_3d().direct_space_state
+	for drop: float in [UNSTICK_RISE, UNSTICK_DROP]:
+		for ring in range(1, roundi(UNSTICK_RANGE / UNSTICK_STEP) + 1):
+			for i in 32:
+				var a := i * TAU / 32.0
+				var near := at + Vector3(cos(a), 0, sin(a)) * ring * UNSTICK_STEP
+				# Something to stand on: not the river beside the bridge.
+				var down := PhysicsRayQueryParameters3D.create(near + Vector3.UP * UNSTICK_RISE, near + Vector3.DOWN * drop, 1, _movers())
+				var floor_hit := space.intersect_ray(down)
+				if floor_hit.is_empty():
+					continue
+				near.y = floor_hit.position.y + 0.05
+				if _can_leave(near):
+					return near
+	return at
+
+
+## Whether the player's body is clear of everything solid at `at`, with room to go WAY_OUT in at
+## least one of 16 directions. The terrain is left out: a slope is not a trap.
+func _can_leave(at: Vector3) -> bool:
+	var shape := CapsuleShape3D.new()
+	# A shade under the player's own capsule, so that leaning on a wall does not count.
+	shape.radius = 0.33
+	shape.height = 1.6
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	# Everything that stops the player, but not the foes on layer 2: they move.
+	query.collision_mask = player.collision_mask & ~2
+	query.exclude = _movers() + [terrain.get_rid()]
+	# Its foot is clear of the deck or the top of whatever the player stands on.
+	query.transform = Transform3D(Basis.IDENTITY, at + Vector3.UP * 0.95)
+	var space := get_world_3d().direct_space_state
+	if not space.intersect_shape(query, 1).is_empty():
+		return false
+	for i in 16:
+		var a := i * TAU / 16.0
+		query.motion = Vector3(cos(a), 0, sin(a)) * WAY_OUT
+		if space.cast_motion(query)[0] >= 1.0:
+			return true
+	return false
+
+
+## The player, and the villagers, who may not yet be where the loaded hour puts them.
+func _movers() -> Array[RID]:
+	var out: Array[RID] = [player.get_rid()]
+	for v in villagers:
+		out.append(v.get_rid())
+	return out
 
 
 func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
@@ -432,11 +762,20 @@ func spawn_bandit(at: Vector3, ambush: bool, existing_id := 0) -> Bandit:
 	# Placed before it enters the tree: a body that starts at the origin and then moves shoves
 	# or carries off a player standing there.
 	b.position = at
-	b.died.connect(func(): hud.flash("The bandit is down. E takes what he carried."))
+	b.died.connect(func(): hud.flash("The bandit is down. %s takes what he carried." % Glyphs.label("interact", player.input)))
 	add_child(b)
 	bandits.append(b)
 	sound.follow_bandit(b)
 	return b
+
+
+## A blow that lands shuts whatever is open and gives back the controls.
+func _on_player_hurt(result: String) -> void:
+	if result == "dodged" or result == "block" or result.begins_with("parry"):
+		return
+	inventory_panel.close()
+	cook_menu.close()
+	rest_menu.close()
 
 
 ## Robbed and left: ambushers go, the roamer goes home, you wake by a fire if there is one.
@@ -452,45 +791,95 @@ func _on_defeated() -> void:
 	sim.defeat()
 	for b in bandits:
 		if b.get_meta("ambush", false):
+			sim.despawn(b.actor_id)
 			b.queue_free()
 		elif b.state != Bandit.State.DEAD:
 			b.reset_to_home()
 	var fires := sim.fires()
 	var wake := _spawn_point
 	if fires.size() > 0:
-		wake = fires[0] + Vector3(1.5, 0.5, 0)
+		wake = wake_spot(fires[0])
 	player.recover()
 	player.global_position = wake
 	sim.set_position(player.actor_id, wake)
+	# Being carried to a fire across the river is not a crossing.
+	_on_far_bank = _is_far_bank(wake)
 	hud.flash("You come to six hours later. Your pouch is empty and your pack lies where you fell.")
 
 
-func save_game(path: String = SAVE_PATH) -> bool:
+## Beside `fire` where a man can stand: dry, walkable, inside the walls, clear of anything solid and
+## not through a wall from it. Failing that the fire itself, where whoever built it stood.
+func wake_spot(fire: Vector3) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	var body := CapsuleShape3D.new()
+	body.radius = 0.35
+	body.height = 1.7
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = body
+	# The ground is found by the ray below; a slope touching his feet is not in the way.
+	query.exclude = [terrain.get_rid(), player.get_rid()]
+	# The unseen edge walls stand 2 m inside the terrain.
+	var edge := (Terrain.SIZE - 1) * 0.5 - 2.5
+	for distance: float in [1.5, 1.0, 2.0]:
+		for i in 16:
+			var a := i * TAU / 16.0
+			var at := fire + Vector3(cos(a), 0, sin(a)) * distance
+			if absf(at.x) > edge or absf(at.z) > edge:
+				continue
+			var down := PhysicsRayQueryParameters3D.create(Vector3(at.x, fire.y + 2.0, at.z),
+					Vector3(at.x, fire.y - 2.0, at.z), 1, [player.get_rid()])
+			var ground := space.intersect_ray(down)
+			if ground.is_empty() or ground.position.y < -0.3 or ground.normal.angle_to(Vector3.UP) > player.floor_max_angle:
+				continue
+			# Not on top of a barrel or the like: only the terrain may stand well above the fire.
+			if ground.collider != terrain and ground.position.y > fire.y + UNSTICK_RISE:
+				continue
+			at.y = ground.position.y + 0.2
+			var sight := PhysicsRayQueryParameters3D.create(fire + Vector3.UP * 1.2, at + Vector3.UP, 1, [player.get_rid()])
+			query.transform = Transform3D(Basis.IDENTITY, at + Vector3.UP * 0.9)
+			if space.intersect_ray(sight).is_empty() and space.intersect_shape(query, 1).is_empty():
+				return at
+	return fire
+
+
+func save_game(path: String = "") -> bool:
+	if path.is_empty():
+		path = save_path
 	sim.set_position(player.actor_id, player.global_position)
 	for b in bandits:
 		sim.set_position(b.actor_id, b.global_position)
 	return sim.save_to(ProjectSettings.globalize_path(path))
 
 
-func load_game(path: String = SAVE_PATH) -> bool:
+func load_game(path: String = "") -> bool:
+	if path.is_empty():
+		path = save_path
 	if not sim.load_from(ProjectSettings.globalize_path(path)):
 		return false
 	player.recover()
-	player.global_position = sim.position(player.actor_id)
+	player.global_position = open_spot(sim.position(player.actor_id))
+	sim.set_position(player.actor_id, player.global_position)
 	# A save made across the river has already had its crossing.
-	_on_far_bank = player.global_position.z > Terrain.river_z(player.global_position.x) + FAR_BANK_MARGIN
+	_on_far_bank = _is_far_bank(player.global_position)
 	for b in bandits:
 		b.queue_free()
 	bandits.clear()
-	for id in sim.actors_of_kind("bandit"):
-		if sim.is_alive(id):
-			spawn_bandit(sim.position(id), false, id)
+	# The save holds only where each one stood. The first ever spawned is the roamer, whose home is
+	# not there; any other was an ambusher, and goes again at the next defeat.
+	var ids := sim.actors_of_kind("bandit")
+	for i in ids.size():
+		if not sim.is_alive(ids[i]):
+			continue
+		var b := spawn_bandit(open_spot(sim.position(ids[i])), i > 0, ids[i])
+		if i == 0:
+			b.home = _on_ground(ROAMER_HOME)
 	for i in pickups.size():
 		pickups[i].visible = not sim.is_taken(i)
 	# A loaded game may reuse a bag id for a bag somewhere else.
 	for node: Node3D in _bag_nodes.values():
 		node.queue_free()
 	_bag_nodes.clear()
+	dummy.after_load()
 	_sync_world()
 	for v in villagers:
 		v.keep_hours(_evening(), true)
@@ -499,7 +888,8 @@ func load_game(path: String = SAVE_PATH) -> bool:
 
 func _sync_world() -> void:
 	var fires := sim.fires()
-	if fires.size() != _fire_nodes.size():
+	if fires != _fire_at:
+		_fire_at = fires
 		for f in _fire_nodes:
 			f.queue_free()
 		_fire_nodes.clear()
@@ -570,6 +960,28 @@ func _place_pickups() -> void:
 		node.global_position = Vector3(entry[1], terrain.height_at(entry[1], entry[2]) + 0.12, entry[2])
 		node.set_meta("item", entry[0])
 		pickups.append(node)
+	for node in pickups:
+		_name_tag(node)
+
+
+## The name over a pickup. A child, so it goes when the thing is taken.
+func _name_tag(node: Node3D) -> void:
+	var tag := Label3D.new()
+	tag.name = "Tag"
+	tag.text = String(node.get_meta("item")).capitalize()
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.pixel_size = 0.007
+	tag.outline_size = 10
+	# The thing may lie on its side, so "up" is put into its own space.
+	tag.position = node.basis.inverse() * Vector3(0, 0.55, 0)
+	tag.hide()
+	node.add_child(tag)
+
+
+func _show_name_tags() -> void:
+	for node in pickups:
+		(node.get_node("Tag") as Label3D).visible = player.controls_enabled and node.global_position.distance_to(player.global_position) <= TAG_RANGE
 
 
 func _item_mesh(item: String) -> MeshInstance3D:
@@ -615,18 +1027,42 @@ func _item_mesh(item: String) -> MeshInstance3D:
 	return node
 
 
+## A tied sack with a name over it. The name draws through bodies and walls, since your own
+## character stands between the camera and a bag at your feet.
 func _bag_mesh() -> Node3D:
-	var sack := MeshInstance3D.new()
-	var m := SphereMesh.new()
-	m.radius = 0.28
-	m.height = 0.4
-	sack.mesh = m
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.45, 0.35, 0.22)
-	sack.material_override = mat
-	sack.position.y = 0.2
 	var root := Node3D.new()
-	root.add_child(sack)
+	var cloth := Color(0.62, 0.42, 0.18)
+	for part: Array in [
+		# [top radius, bottom radius, height, centre height, colour]
+		[0.22, 0.32, 0.38, 0.19, cloth],
+		[0.07, 0.22, 0.16, 0.46, cloth],
+		[0.1, 0.1, 0.06, 0.55, Color(0.75, 0.1, 0.08)],
+		[0.16, 0.07, 0.14, 0.65, cloth],
+	]:
+		var piece := MeshInstance3D.new()
+		var m := CylinderMesh.new()
+		m.top_radius = part[0]
+		m.bottom_radius = part[1]
+		m.height = part[2]
+		piece.mesh = m
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = part[4]
+		mat.emission_enabled = true
+		mat.emission = mat.albedo_color
+		mat.emission_energy_multiplier = 0.35
+		piece.material_override = mat
+		piece.position.y = part[3]
+		root.add_child(piece)
+	var tag := Label3D.new()
+	tag.text = "Loot"
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.pixel_size = 0.007
+	tag.outline_size = 10
+	tag.modulate = Color(1.0, 0.85, 0.35)
+	tag.position.y = 1.05
+	tag.visibility_range_end = 20.0
+	root.add_child(tag)
 	return root
 
 

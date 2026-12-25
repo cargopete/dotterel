@@ -4,10 +4,10 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Sim;
 use crate::clock::HOUR;
 use crate::inventory::{ItemId, item};
 use crate::needs::NEED_MAX;
+use crate::{ActorId, Sim};
 
 pub const WARMED_C: f32 = 6.0;
 const SICK_HOURS: u64 = 4;
@@ -102,6 +102,8 @@ pub fn recipes() -> &'static [Recipe] {
 pub enum CookError {
     #[error("You need a lit fire.")]
     NoFire,
+    #[error("You cannot cook with enemies about.")]
+    Enemies,
     #[error("There is no such recipe.")]
     Unknown,
     #[error("You lack the ingredients.")]
@@ -113,36 +115,54 @@ pub enum CookError {
 impl Sim {
     /// Units within reach that are still fit to cook or to eat without thinking.
     pub fn sound_count(&self, id: ItemId) -> u32 {
+        self.sound_count_for(self.players[0].actor, id)
+    }
+
+    pub fn sound_count_for(&self, actor: ActorId, id: ItemId) -> u32 {
         let now = self.clock.seconds;
-        self.inventory
-            .units(id)
-            .into_iter()
-            .filter(|(made, _)| freshness(id, *made, now) != Freshness::Spoiled)
-            .count() as u32
+        self.character(actor).map_or(0, |c| {
+            c.inventory
+                .units(id)
+                .into_iter()
+                .filter(|(made, _)| freshness(id, *made, now) != Freshness::Spoiled)
+                .count() as u32
+        })
     }
 
     pub fn has_ingredients(&self, recipe: &Recipe) -> bool {
+        self.has_ingredients_for(self.players[0].actor, recipe)
+    }
+
+    pub fn has_ingredients_for(&self, actor: ActorId, recipe: &Recipe) -> bool {
         recipe
             .inputs
             .iter()
-            .all(|(id, n)| self.sound_count(*id) >= *n)
+            .all(|(id, n)| self.sound_count_for(actor, *id) >= *n)
     }
 
     /// Cooks one of `output` at a lit fire, oldest ingredients first, and passes the time it
     /// takes. Nothing is used up unless it succeeds.
     pub fn cook(&mut self, output: ItemId) -> Result<(), CookError> {
-        if !self.near_fire() {
+        self.cook_for(self.players[0].actor, output)
+    }
+
+    /// An actor that is no player has no fire to cook at.
+    pub fn cook_for(&mut self, actor: ActorId, output: ItemId) -> Result<(), CookError> {
+        let Some(i) = self.index_of(actor).filter(|_| self.near_fire_for(actor)) else {
             return Err(CookError::NoFire);
+        };
+        if self.enemy_near() {
+            return Err(CookError::Enemies);
         }
         let recipe = recipes()
             .iter()
             .find(|r| r.output == output)
             .ok_or(CookError::Unknown)?;
-        if !self.has_ingredients(recipe) {
+        if !self.has_ingredients_for(actor, recipe) {
             return Err(CookError::Missing);
         }
         let now = self.clock.seconds;
-        let mut inventory = self.inventory.clone();
+        let mut inventory = self.players[i].inventory.clone();
         for &(id, n) in &recipe.inputs {
             let mut units = inventory.units(id);
             units.retain(|(made, _)| freshness(id, *made, now) != Freshness::Spoiled);
@@ -155,53 +175,75 @@ impl Sim {
         if !inventory.add_at(output, 1, now + seconds) {
             return Err(CookError::NoRoom);
         }
-        self.inventory = inventory;
-        self.pass_time(seconds);
+        self.players[i].inventory = inventory;
+        self.wait(seconds);
         Ok(())
     }
 
     /// Eats or drinks the oldest unit that has not spoiled, or failing that a spoiled one.
     pub fn eat(&mut self, id: ItemId) -> Option<Eaten> {
+        self.eat_for(self.players[0].actor, id)
+    }
+
+    pub fn eat_for(&mut self, actor: ActorId, id: ItemId) -> Option<Eaten> {
+        self.eat_where(actor, id, None)
+    }
+
+    /// `eat` from P1's pockets or worn pack only, for a row of the inventory panel.
+    pub fn eat_from(&mut self, from_pack: bool, id: ItemId) -> Option<Eaten> {
+        self.eat_where(self.players[0].actor, id, Some(from_pack))
+    }
+
+    fn eat_where(&mut self, actor: ActorId, id: ItemId, only: Option<bool>) -> Option<Eaten> {
+        let i = self.index_of(actor)?;
         let def = item(id);
         if !def.usable() {
             return None;
         }
         let now = self.clock.seconds;
-        let (made, from_pack) = self
+        let (made, from_pack) = self.players[i]
             .inventory
             .units(id)
             .into_iter()
+            .filter(|(_, in_pack)| only.is_none_or(|from_pack| *in_pack == from_pack))
             .min_by_key(|(made, _)| (freshness(id, *made, now) == Freshness::Spoiled, *made))?;
-        self.inventory.take_unit(id, made, from_pack);
+        self.players[i].inventory.take_unit(id, made, from_pack);
         let freshness = freshness(id, made, now);
         let share = freshness.share();
         if def.heal > 0.0
-            && let Some(p) = self.player_mut()
+            && let Some(p) = self.actors.get_mut(&actor)
         {
             p.vitals.health.restore(def.heal * share);
         }
-        self.needs.food = (self.needs.food + def.food * share).min(NEED_MAX);
-        self.needs.drink = (self.needs.drink + def.drink * share).min(NEED_MAX);
+        let needs = &mut self.players[i].needs;
+        needs.food = (needs.food + def.food * share).min(NEED_MAX);
+        needs.drink = (needs.drink + def.drink * share).min(NEED_MAX);
         if freshness == Freshness::Fresh
             && let Some((effect, hours)) = def.effect
         {
-            self.add_effect(effect, u64::from(hours));
+            self.add_effect(i, effect, u64::from(hours));
         }
         let sick = freshness == Freshness::Spoiled && self.rng.chance(SICK_CHANCE);
         if sick {
-            self.add_effect(Effect::Sick, SICK_HOURS);
+            self.add_effect(i, Effect::Sick, SICK_HOURS);
         }
         Some(Eaten { freshness, sick })
     }
 
-    fn add_effect(&mut self, effect: Effect, hours: u64) {
+    fn add_effect(&mut self, player: usize, effect: Effect, hours: u64) {
         let until = self.clock.seconds + hours * HOUR;
-        let slot = self.effects.entry(effect).or_default();
+        let slot = self.players[player].effects.entry(effect).or_default();
         *slot = (*slot).max(until);
     }
 
     pub fn best_food(&self) -> Option<ItemId> {
-        MEALS.into_iter().find(|id| self.sound_count(*id) > 0)
+        self.best_food_for(self.players[0].actor)
+    }
+
+    pub fn best_food_for(&self, actor: ActorId) -> Option<ItemId> {
+        MEALS
+            .into_iter()
+            .find(|id| self.sound_count_for(actor, *id) > 0)
     }
 }
 
@@ -218,7 +260,8 @@ mod tests {
     }
 
     fn give(sim: &mut Sim, id: ItemId, n: u32) {
-        assert!(sim.inventory.add_at(id, n, sim.clock.seconds));
+        let now = sim.clock.seconds;
+        assert!(sim.inventory.add_at(id, n, now));
     }
 
     #[test]
@@ -248,6 +291,18 @@ mod tests {
         assert_eq!(sim.inventory.count(ItemId::Water), water - 1);
         assert_eq!(sim.cook(ItemId::Stew), Err(CookError::Missing));
         assert_eq!(sim.cook(ItemId::Bread), Err(CookError::Unknown));
+    }
+
+    #[test]
+    fn a_dying_fire_does_not_warm_the_whole_dish() {
+        let mut sim = camp();
+        sim.clock.seconds = 27 * HOUR;
+        sim.fires[0].out_at = sim.clock.seconds + 60;
+        sim.warmth = 10.0;
+        give(&mut sim, ItemId::RawMeat, 1);
+        give(&mut sim, ItemId::Berries, 2);
+        sim.cook(ItemId::Stew).unwrap();
+        assert!(sim.warmth < 20.0, "warmth {}", sim.warmth);
     }
 
     #[test]
@@ -336,6 +391,25 @@ mod tests {
             Freshness::Spoiled
         );
         assert_eq!(sim.eat(ItemId::Berries), None);
+    }
+
+    #[test]
+    fn eating_from_one_container_leaves_the_other() {
+        let mut sim = Sim::default();
+        sim.inventory
+            .pack
+            .as_mut()
+            .unwrap()
+            .contents
+            .add_made(ItemId::Berries, 0);
+        sim.pass_time(HOUR);
+        let now = sim.clock.seconds;
+        sim.inventory.pouch.add_made(ItemId::Berries, now);
+        assert!(sim.eat_from(false, ItemId::Berries).is_some());
+        assert_eq!(sim.inventory.pouch.count(ItemId::Berries), 0);
+        assert_eq!(sim.eat_from(false, ItemId::Berries), None);
+        assert!(sim.eat_from(true, ItemId::Berries).is_some());
+        assert_eq!(sim.inventory.count(ItemId::Berries), 0);
     }
 
     #[test]

@@ -5,7 +5,7 @@ extends SceneTree
 ##   godot --headless --fixed-fps 60 -s res://tests/dialogue.gd
 
 ## A script error ends only its coroutine, so count the sections that got to the end.
-const SECTIONS := 5
+const SECTIONS := 6
 
 var _failures := 0
 var _finished := 0
@@ -89,6 +89,7 @@ func _run() -> void:
 	await _check_far_bank()
 	await _check_use_key()
 	await _check_schedule()
+	await _check_early_kill()
 
 	_check(_finished == SECTIONS, "every section ran to the end (%d of %d)" % [_finished, SECTIONS])
 	print("%d failure(s)" % _failures)
@@ -97,8 +98,11 @@ func _run() -> void:
 
 func _check_files() -> void:
 	_check(_main.villagers.size() == 3, "three villagers stand in Hollin Bridge")
+	var arm: SpringArm3D = _player.find_children("*", "SpringArm3D", true, false)[0]
 	for v: Villager in _main.villagers:
 		_check(v.anim.current_animation == "Idle", "%s idles" % v.dialogue.id)
+		_check(v.collision_layer & _player.collision_mask != 0 and v.collision_layer & arm.collision_mask == 0,
+				"%s stops the player but not the camera" % v.dialogue.id)
 		for i in _main.pickups.size():
 			var gap: float = v.global_position.distance_to(_main.pickups[i].global_position)
 			if gap < 1.5:
@@ -190,6 +194,14 @@ func _check_use_key() -> void:
 	_player.hurt.emit("hit")
 	await _frames(2)
 	_check(not _panel.visible and _player.controls_enabled, "a blow ends the talk")
+
+	# Cold and hunger kill with no blow: the talk must end as he drops, not as he wakes.
+	await _talk("wenna")
+	_check(_panel.visible, "she talks again")
+	_sim.apply_hit(_player.actor_id, 1000.0, 0.0)
+	await _frames(2)
+	_check(not _sim.is_alive(_player.actor_id) and not _panel.visible, "dying with no blow ends the talk at once")
+	await _frames(int(_main.DEFEAT_S * 60) + 30)
 	_finished += 1
 
 
@@ -250,4 +262,24 @@ func _check_schedule() -> void:
 	_check(_main.save_game("user://evening.ron"), "saved in the evening")
 	_wait_until(8.0)
 	_check(_main.load_game("user://evening.ron") and _all_at(1), "loading it puts them straight there")
+	_finished += 1
+
+
+## The only bandit dies before the sixth log, so nothing is left to kill at the road stage.
+func _check_early_kill() -> void:
+	_main.queue_free()
+	await _frames(5)
+	_main = load("res://main.tscn").instantiate()
+	root.add_child(_main)
+	await _frames(30)
+	_sim = _main.sim
+	var bandit: Bandit = _main.bandits[0]
+	_sim.start_quest("cold_hearth")
+	_sim.report_event("talk", "reeve", 1)
+	bandit.on_struck(_sim.apply_hit(bandit.actor_id, 999.0, 0.0))
+	await _frames(10)
+	for i in range(1, 7):
+		_sim.pick_up(i, "firewood")
+	await _frames(20)
+	_check(_sim.quest_stage("cold_hearth") == "cleared", "a bandit killed early leaves the road clear")
 	_finished += 1

@@ -10,8 +10,20 @@
 [ext_resource type="PackedScene" path="res://scenes/props/pile_of_logs.tscn" id="8_2sa78"]
 [ext_resource type="PackedScene" path="res://scenes/props/wheel_barrow.tscn" id="9_iupkn"]
 [ext_resource type="PackedScene" path="res://scenes/props/street_lamp.tscn" id="10_b0h6x"]
-[ext_resource type="PackedScene" path="res://assets/medieval_village/Prop_WoodenFence_Single.gltf" id="11_u5sx1"]
+[ext_resource type="PackedScene" path="res://scenes/props/wooden_fence.tscn" id="11_u5sx1"]
 [ext_resource type="Script" path="res://scripts/scatter.gd" id="12_rud41"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_chaac"]
+size = Vector3(2, 100, 256)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_k3d18"]
+size = Vector3(256, 100, 2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_4au1v"]
+size = Vector3(2, 100, 256)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_00cmo"]
+size = Vector3(256, 100, 2)
 
 [node name="Village" type="Node3D" unique_id=589812526]
 
@@ -95,10 +107,10 @@ transform = Transform3D(0.9396926, 0, 0.34202012, 0, 1, 0, -0.34202012, 0, 0.939
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.5, 0, 4)
 
 [node name="@Node3D@134" type="Node3D" parent="Props" unique_id=2011632141 instance=ExtResource("8_2sa78")]
-transform = Transform3D(0.9945219, 0, -0.104528464, 0, 1, 0, 0.104528464, 0, 0.9945219, 29.5, 0, -7.5)
+transform = Transform3D(0.9945219, 0, -0.104528464, 0, 1, 0, 0.104528464, 0, 0.9945219, 33.5, 0, -7.5)
 
 [node name="@Node3D@135" type="Node3D" parent="Props" unique_id=1626393494 instance=ExtResource("6_w1hgv")]
-transform = Transform3D(0.9659258, 0, 0.25881904, 0, 1, 0, -0.25881904, 0, 0.9659258, 26.5, 0, -7.8)
+transform = Transform3D(0.9659258, 0, 0.25881904, 0, 1, 0, -0.25881904, 0, 0.9659258, 25.3, 0, -7.6)
 
 [node name="@Node3D@136" type="Node3D" parent="Props" unique_id=2036052476 instance=ExtResource("7_8prod")]
 transform = Transform3D(0.76604444, 0, 0.6427876, 0, 1, 0, -0.6427876, 0, 0.76604444, 3.6, 0, -4.5)
@@ -137,7 +149,7 @@ transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 27, 
 
 [node name="Fences" type="Node3D" parent="." unique_id=653831421]
 
-[node name="Prop_WoodenFence_Single2" type="Node3D" parent="Fences" unique_id=1626652754 instance=ExtResource("11_u5sx1")]
+[node name="WoodenFence" type="Node3D" parent="Fences" unique_id=1548204107 instance=ExtResource("11_u5sx1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 16.3)
 
 [node name="@Node3D@146" type="Node3D" parent="Fences" unique_id=1047895830 instance=ExtResource("11_u5sx1")]
@@ -179,6 +191,9 @@ max_slope = 0.35
 river_clear = 6.0
 building_clear = 0.5
 scale_range = Vector2(0.45, 0.95)
+casts_shadow = false
+chunk_size = 16.0
+range_end = 40.0
 
 [node name="GrassShort" type="Node3D" parent="Nature" unique_id=173415367]
 script = ExtResource("12_rud41")
@@ -190,6 +205,9 @@ max_slope = 0.4
 river_clear = 5.0
 building_clear = 0.3
 scale_range = Vector2(0.6, 1.1)
+casts_shadow = false
+chunk_size = 16.0
+range_end = 40.0
 
 [node name="Fern" type="Node3D" parent="Nature" unique_id=147404815]
 script = ExtResource("12_rud41")
@@ -198,6 +216,9 @@ count = 80
 seed_value = 13
 radius_max = 90.0
 river_clear = 7.0
+casts_shadow = false
+chunk_size = 16.0
+range_end = 40.0
 
 [node name="FlowersA" type="Node3D" parent="Nature" unique_id=1321365337]
 script = ExtResource("12_rud41")
@@ -208,6 +229,9 @@ radius_max = 70.0
 max_slope = 0.3
 river_clear = 5.0
 scale_range = Vector2(0.35, 0.65)
+casts_shadow = false
+chunk_size = 16.0
+range_end = 40.0
 
 [node name="FlowersB" type="Node3D" parent="Nature" unique_id=2012500813]
 script = ExtResource("12_rud41")
@@ -218,6 +242,9 @@ radius_max = 70.0
 max_slope = 0.3
 river_clear = 5.0
 scale_range = Vector2(0.35, 0.65)
+casts_shadow = false
+chunk_size = 16.0
+range_end = 40.0
 
 [node name="Bushes" type="Node3D" parent="Nature" unique_id=1282579251]
 script = ExtResource("12_rud41")
@@ -339,3 +366,21 @@ building_clear = 7.0
 scale_range = Vector2(1, 1.7)
 sink = 0.2
 keep_vistas_clear = true
+
+[node name="Bounds" type="StaticBody3D" parent="." unique_id=1142497543]
+
+[node name="@CollisionShape3D@166" type="CollisionShape3D" parent="Bounds" unique_id=712130364]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -128, 40, 0)
+shape = SubResource("BoxShape3D_chaac")
+
+[node name="@CollisionShape3D@167" type="CollisionShape3D" parent="Bounds" unique_id=624514436]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 40, -128)
+shape = SubResource("BoxShape3D_k3d18")
+
+[node name="@CollisionShape3D@168" type="CollisionShape3D" parent="Bounds" unique_id=1841427749]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 128, 40, 0)
+shape = SubResource("BoxShape3D_4au1v")
+
+[node name="@CollisionShape3D@169" type="CollisionShape3D" parent="Bounds" unique_id=1867611719]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 40, 128)
+shape = SubResource("BoxShape3D_00cmo")

@@ -24,8 +24,16 @@ jobs:
           sudo install "$RUNNER_TEMP/$build" /usr/local/bin/godot
           godot --version
       - run: tools/gate.sh
+      # A failed run is when the pictures and logs matter most.
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: vistas
           path: artifacts/vistas/*.png
-          if-no-files-found: error
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-logs
+          path: artifacts/logs/*.log
+          if-no-files-found: warn

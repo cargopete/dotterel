@@ -92,6 +92,8 @@ func _check_bandit_loot() -> void:
 	await _frames(5)
 	_check(b.state == Bandit.State.DEAD, "bandit is killed")
 	_check(_sim.bag_ids().size() == 1 and _main._bag_nodes.size() == 1, "he leaves a bag, and it is drawn")
+	var tags: Array = _main._bag_nodes.values()[0].find_children("*", "Label3D", false, false)
+	_check(tags.size() == 1 and tags[0].text == "Loot" and tags[0].no_depth_test, "the bag is named, and seen past your own body")
 	var before := _weight()
 	await _key(KEY_E)
 	_check(is_equal_approx(_weight(), before), "too far away to loot")
@@ -102,6 +104,10 @@ func _check_bandit_loot() -> void:
 
 
 func _check_world_pickups() -> void:
+	await _stand_at(Vector3(0, 0, -40))
+	await process_frame
+	var named: Array = _main.pickups.filter(func(p: Node3D): return p.get_node("Tag").visible and p.global_position.distance_to(_player.global_position) > _main.TAG_RANGE)
+	_check(named.is_empty(), "far things wear no names")
 	for wanted: String in ["herbs", "firewood", "water skin"]:
 		var index := -1
 		for i in range(_main.PICKUP_COUNT, _main.pickups.size()):
@@ -110,6 +116,9 @@ func _check_world_pickups() -> void:
 				break
 		var node: Node3D = _main.pickups[index]
 		await _stand_at(node.global_position)
+		await process_frame
+		var tag: Label3D = node.get_node("Tag")
+		_check(tag.is_visible_in_tree() and tag.text == wanted.capitalize() and tag.global_position.y > node.global_position.y + 0.4, "%s wears its name" % wanted)
 		var before := _weight()
 		await _key(KEY_E)
 		_check(index >= 0 and not node.visible and _weight() > before, "picks up %s by the bridge: %.1f -> %.1f kg" % [wanted, before, _weight()])
@@ -155,6 +164,9 @@ func _check_panel() -> void:
 		await _key(code)
 		_check(not panel.visible and _player.controls_enabled, "%s closes it" % key)
 	await _key(KEY_I)
+	var headings := panel.find_children("*", "Label", true, false).map(func(l: Label): return l.text)
+	_check(headings.any(func(t: String): return t.begins_with("Pockets ") and t.ends_with("/ 5.0 kg")), "the panel shows the pouch limit")
+	_check(headings.any(func(t: String): return t.begins_with("Backpack ") and t.ends_with("/ 50.0 kg")), "and the pack limit")
 	var clock := _sim.clock_text()
 	await _frames(240)
 	_check(_sim.clock_text() != clock, "the world runs on while it is open")

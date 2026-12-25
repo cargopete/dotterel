@@ -7,6 +7,7 @@ signal opened
 signal closed
 
 var sim: SimWorld
+var input := PlayerInput.new()
 ## Returns false while something else has the controls.
 var can_open: Callable
 
@@ -46,10 +47,10 @@ func _ready() -> void:
 
 func _input(event: InputEvent) -> void:
 	if visible:
-		if event.is_action_pressed("journal") or event.is_action_pressed("ui_cancel"):
+		if input.event_pressed(event, "journal") or input.is_cancel(event):
 			get_viewport().set_input_as_handled()
 			close()
-	elif event.is_action_pressed("journal") and can_open.call():
+	elif input.event_pressed(event, "journal") and can_open.call():
 		get_viewport().set_input_as_handled()
 		open()
 

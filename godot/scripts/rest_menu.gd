@@ -10,6 +10,7 @@ const PLACES := {"ground": "Rest on the ground", "bedroll": "Rest on your bedrol
 
 var sim: SimWorld
 var danger := 1.0
+var input := PlayerInput.new()
 
 var _title: Label
 var _sliders := {}
@@ -102,9 +103,13 @@ func _refresh() -> void:
 	for key: String in _values:
 		_values[key].text = "%d h" % _hours(key)
 	_summary.text = "%d of 12 hours, until %02d:%02d. Ambush chance %.0f%% for each hour asleep or at repairs." % [total, int(sim.hour_of_day() + total) % 24, int(fmod(sim.hour_of_day(), 1.0) * 60.0), chance * 100.0]
-	if sim.thermal() == "Cold" or sim.thermal() == "Freezing":
-		_summary.text += " You are %s: sleep will do you less good. A fire or better cover helps." % sim.thermal().to_lower()
+	var thermal := sim.sleep_thermal()
+	if thermal == "Cold" or thermal == "Freezing":
+		_summary.text += " You are %s: sleep will do you less good. A fire or better cover helps." % thermal.to_lower()
 	_rest_button.disabled = total == 0 or total > 12
+	var pad := Glyphs.uses_pad(input)
+	_rest_button.text = ("%s: " % Glyphs.button(JOY_BUTTON_A) if pad else "") + "Rest"
+	_roll_up_button.text = ("%s: " % Glyphs.button(JOY_BUTTON_X) if pad else "") + "Roll up bedroll"
 
 
 func _on_rest() -> void:
@@ -119,6 +124,15 @@ func _on_roll_up() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if visible and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("interact")):
+	if not visible:
+		return
+	if input.is_cancel(event) or input.event_pressed(event, "interact"):
 		get_viewport().set_input_as_handled()
 		close()
+	elif input.accepts(event) and event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_A and not _rest_button.disabled:
+			get_viewport().set_input_as_handled()
+			_on_rest()
+		elif event.button_index == JOY_BUTTON_X and _roll_up_button.visible:
+			get_viewport().set_input_as_handled()
+			_on_roll_up()

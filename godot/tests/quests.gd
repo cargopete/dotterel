@@ -34,6 +34,13 @@ func _run() -> void:
 	sim.report_event("flag", "met", 1)
 	_check(sim.flags() == PackedStringArray(["met"]), "flag is set")
 	_check(sim.load_from(path), "loads")
+	var bare := SimWorld.new()
+	_check(bare.load_from(path), "loads without the quest files")
+	bare.report_event("reach", "nowhere", 1)
+	var warnings := bare.quest_warnings()
+	_check(warnings.size() == 1 and "cold_hearth" in warnings[0] and bare.quest_stage("cold_hearth") == "wood",
+			"a quest with no file is warned about and kept: %s" % [warnings])
+	bare.free()
 	DirAccess.remove_absolute(path)
 	_check(sim.flags().is_empty(), "load restores the flags")
 	_check(sim.active_objectives().size() == 1, "definitions survive a load")

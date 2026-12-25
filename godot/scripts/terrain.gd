@@ -8,6 +8,8 @@ extends StaticBody3D
 const SIZE := 257
 const WATER_Y := -1.0
 const BED_Y := -2.2
+## Nobody standing on the ground is this far under it.
+const SUNK := 0.5
 const TEX := "res://assets/terrain/%s_%s_1k.jpg"
 const LAYERS := ["leafy_grass", "cobblestone_floor_01", "aerial_rocks_02", "river_small_rocks"]
 const TILE := [6.0, 5.0, 8.0, 4.0]
@@ -55,6 +57,32 @@ static func height_fn(x: float, z: float) -> float:
 	# The river channel.
 	var bank := smoothstep(3.5, 7.5, absf(dz))
 	return lerpf(BED_Y + _detail.get_noise_2d(x * 2.0, z * 2.0) * 0.15, h, bank)
+
+
+## The height of the collider's surface, which is flat between vertices a metre apart and so as much
+## as 1.7 m from `height_fn`. The lower of the two ways to split a cell into triangles.
+static func ground_under(x: float, z: float) -> float:
+	var i := floorf(x)
+	var k := floorf(z)
+	var fx := x - i
+	var fz := z - k
+	var a := height_fn(i, k)
+	var b := height_fn(i + 1.0, k)
+	var c := height_fn(i, k + 1.0)
+	var d := height_fn(i + 1.0, k + 1.0)
+	var one := a + (b - a) * fx + (c - a) * fz if fx + fz <= 1.0 else d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+	var other := a + (b - a) * fx + (d - b) * fz if fz <= fx else a + (d - c) * fx + (c - a) * fz
+	return minf(one, other)
+
+
+## The collider has no inside: a body squeezed through it on a steep fold hangs there, or falls for
+## ever. Puts such a body back on top.
+static func surface(body: CharacterBody3D) -> void:
+	var at := body.global_position
+	var ground := ground_under(at.x, at.z)
+	if at.y < ground - SUNK:
+		body.global_position.y = ground + 0.15
+		body.velocity = Vector3.ZERO
 
 
 ## 0..1 where the dirt of lanes and the village square lies.
@@ -154,3 +182,10 @@ func _build_collider() -> void:
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	add_child(col)
+	# The riverbed runs level out of the map (and hopping climbs the hills), so close off the edge.
+	for inward: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		var edge := WorldBoundaryShape3D.new()
+		edge.plane = Plane(inward, -((SIZE - 1) * 0.5 - 2.0))
+		var wall := CollisionShape3D.new()
+		wall.shape = edge
+		add_child(wall)

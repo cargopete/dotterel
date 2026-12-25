@@ -1,0 +1,148 @@
+V2((
+    clock: (
+        seconds: 32438,
+    ),
+    needs: (
+        food: 999.8539,
+        drink: 999.77966,
+        rest: 999.7356,
+    ),
+    actors: {
+        1: (
+            kind: Player,
+            vitals: (
+                health: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (0.0, 0.0002278313, 0.0),
+        ),
+        2: (
+            kind: Dummy,
+            vitals: (
+                health: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (0.0, 0.0, 0.0),
+        ),
+        3: (
+            kind: Bandit,
+            vitals: (
+                health: (
+                    current: 110.0,
+                    burnt: 0.0,
+                    max: 110.0,
+                ),
+                stamina: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (21.19612, 0.00073243567, -24.401884),
+        ),
+    },
+    next_id: 5,
+    inventory: (
+        pouch: (
+            items: {
+                Ration: 1,
+                Water: 1,
+                Firewood: 1,
+            },
+        ),
+        pack: Some((
+            id: Nomad,
+            contents: (
+                items: {
+                    Ration: 2,
+                    Water: 2,
+                    Firewood: 7,
+                    Bedroll: 1,
+                },
+            ),
+            place: Worn,
+        )),
+    ),
+    fires: [
+        (
+            position: (0.0, 0.0002278313, 0.0),
+            out_at: 61236,
+        ),
+    ],
+    taken: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    ],
+    weapon_durability: 100.0,
+    rng: (104375497778401),
+    warmth: 100.0,
+    loot: {
+        4: (
+            position: (0.0, 0.0002278313, 0.0),
+            contents: (
+                items: {
+                    Ration: 1,
+                },
+            ),
+        ),
+    },
+    journal: (
+        flags: [
+            "knows_far_bank",
+            "refused_reeve",
+        ],
+        quests: {
+            "cold_hearth": (
+                stage: "road",
+                status: Active,
+                counts: {},
+            ),
+        },
+        coin: 0,
+        owed: {},
+    ),
+))

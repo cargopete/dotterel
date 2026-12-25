@@ -5,6 +5,9 @@ extends SceneTree
 ## With an output directory it needs a display, and saves one `scripted` still per take.
 
 const ROUTE: Array[Vector3] = [Vector3(2, 0, 0), Vector3(0, 0, -20)]
+## On from the route to where he can be seen: at its end a rock stands between them, and he does
+## not come for someone he cannot see.
+const INTO_SIGHT := Vector3(6, 0, -26)
 const PAST_BANDIT := Vector3(-4, 0, -40)
 const SWING_RANGE := 1.6
 const DEFEATS := 5
@@ -72,6 +75,7 @@ func _jump() -> void:
 func _take_fight() -> void:
 	print("take  fight: same road, then attack him")
 	_check(await _follow(ROUTE), "leaves the village")
+	_check(await _follow([INTO_SIGHT]), "steps out where he can see")
 	var results: Array[String] = []
 	_player.struck.connect(func(_t, r): results.append(r))
 	var id := _bandit.actor_id
@@ -100,6 +104,7 @@ func _take_defeat() -> void:
 	print("take  defeat: same road, then never fight back")
 	for n in range(1, DEFEATS + 1):
 		await _follow(ROUTE)
+		await _follow([INTO_SIGHT])
 		var hour := _sim.hour_of_day()
 		var fell_at := _player.global_position
 		var frames := 0

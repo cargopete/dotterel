@@ -2,7 +2,7 @@ use crate::clock::HOUR;
 use crate::inventory::{ItemId, PICKUP_RANGE, distance};
 use crate::temperature::{HOT_C, Thermal};
 use crate::world::WEAPON_MAX;
-use crate::{ActorKind, Sim};
+use crate::{ActorId, ActorKind, PlayerCharacter, Sim};
 
 pub const MAX_REST_HOURS: u32 = 12;
 const AMBUSH_PER_HOUR: f64 = 0.12;
@@ -105,55 +105,112 @@ impl RestPlan {
 impl Sim {
     /// Where a rest started here would be taken: the inn bed or the bedroll if in reach.
     pub fn shelter(&self) -> Shelter {
-        let p = self.player_position();
+        self.shelter_of(&self.players[0])
+    }
+
+    pub fn shelter_for(&self, actor: ActorId) -> Option<Shelter> {
+        self.character(actor).map(|c| self.shelter_of(c))
+    }
+
+    fn shelter_of(&self, c: &PlayerCharacter) -> Shelter {
+        let p = self.character_position(c.actor);
         // The bed stands on ground of its own height, so only the distance across counts.
         if distance([p[0], INN_BED[1], p[2]], INN_BED) <= PICKUP_RANGE {
             Shelter::Bed
-        } else if self.bedroll_in_reach() {
+        } else if self.bedroll_in_reach(c) {
             Shelter::Bedroll
         } else {
             Shelter::Ground
         }
     }
 
-    fn bedroll_in_reach(&self) -> bool {
-        let p = self.player_position();
-        self.bedroll.is_some_and(|b| distance(b, p) <= PICKUP_RANGE)
+    fn bedroll_in_reach(&self, c: &PlayerCharacter) -> bool {
+        let p = self.character_position(c.actor);
+        c.bedroll.is_some_and(|b| distance(b, p) <= PICKUP_RANGE)
     }
 
     /// Unrolls the bedroll carried in the pouch or the worn pack where the player stands.
     pub fn lay_bedroll(&mut self) -> bool {
-        if self.bedroll.is_some() || !self.inventory.take(ItemId::Bedroll, 1) {
+        self.lay_bedroll_for(self.players[0].actor)
+    }
+
+    pub fn lay_bedroll_for(&mut self, actor: ActorId) -> bool {
+        let at = self.character_position(actor);
+        let Some(c) = self.character_mut(actor) else {
+            return false;
+        };
+        if c.bedroll.is_some() || !c.inventory.take(ItemId::Bedroll, 1) {
             return false;
         }
-        self.bedroll = Some(self.player_position());
+        c.bedroll = Some(at);
         true
     }
 
     /// Takes the bedroll up again, if it is in reach and there is room for it.
     pub fn roll_up_bedroll(&mut self) -> bool {
-        if !self.bedroll_in_reach() || !self.inventory.add(ItemId::Bedroll, 1) {
+        self.roll_up_bedroll_for(self.players[0].actor)
+    }
+
+    pub fn roll_up_bedroll_for(&mut self, actor: ActorId) -> bool {
+        let Some(i) = self.index_of(actor) else {
+            return false;
+        };
+        if !self.bedroll_in_reach(&self.players[i])
+            || !self.players[i].inventory.add(ItemId::Bedroll, 1)
+        {
             return false;
         }
-        self.bedroll = None;
+        self.players[i].bedroll = None;
         true
     }
 
+    /// Saves made before the bedroll have none laid, carried or lying in a bag, and there is no
+    /// other way to get one. A party that has one anywhere gets no second one; else P1 gets it.
+    pub(crate) fn ensure_bedroll(&mut self) {
+        let in_a_bag = self
+            .loot
+            .values()
+            .any(|b| b.contents.count(ItemId::Bedroll) > 0);
+        // A dropped pack counts too, though `Inventory::count` leaves it out.
+        let held = self.players.iter().any(|c| {
+            c.bedroll.is_some()
+                || c.inventory.pouch.count(ItemId::Bedroll) > 0
+                || c.inventory
+                    .pack
+                    .as_ref()
+                    .is_some_and(|p| p.contents.count(ItemId::Bedroll) > 0)
+        });
+        if !in_a_bag && !held {
+            // With no room at all it goes in the pouch regardless.
+            let inventory = &mut self.players[0].inventory;
+            if !inventory.add(ItemId::Bedroll, 1) {
+                inventory.pouch.add(ItemId::Bedroll, 1);
+            }
+        }
+    }
+
+    /// Whether a living bandit is close to anyone who is standing.
     pub fn enemy_near(&self) -> bool {
-        let p = self.player_position();
-        self.actors.values().any(|a| {
-            a.kind == ActorKind::Bandit
-                && a.vitals.alive()
-                && distance(a.position, p) <= ENEMY_RANGE
+        self.standing().any(|i| {
+            let p = self.character_position(self.players[i].actor);
+            self.actors.values().any(|a| {
+                a.kind == ActorKind::Bandit
+                    && a.vitals.alive()
+                    && distance(a.position, p) <= ENEMY_RANGE
+            })
         })
     }
 
-    /// Per sleeping or repairing hour for this plan, here. The inn is safe.
+    /// Per sleeping or repairing hour for this plan, here. The inn is safe. With two players it
+    /// is the more exposed one that counts.
     pub fn ambush_chance(&self, plan: RestPlan, danger: f64) -> f64 {
-        match self.shelter() {
-            Shelter::Bed => 0.0,
-            _ => plan.ambush_chance(danger, self.near_fire()),
-        }
+        self.standing()
+            .map(|i| &self.players[i])
+            .map(|c| match self.shelter_of(c) {
+                Shelter::Bed => 0.0,
+                _ => plan.ambush_chance(danger, self.heat_of(c) > 0.0),
+            })
+            .fold(0.0, f64::max)
     }
 
     pub fn rest(&mut self, plan: RestPlan, danger: f64) -> RestOutcome {
@@ -169,12 +226,18 @@ impl Sim {
             return outcome;
         }
         let p = self.ambush_chance(plan, danger);
-        let shelter = self.shelter();
+        let shelters: Vec<(usize, Shelter)> = self
+            .standing()
+            .map(|i| (i, self.shelter_of(&self.players[i])))
+            .collect();
+        if shelters.is_empty() {
+            return outcome;
+        }
         let hours = std::iter::repeat_n(Activity::Sleep, plan.sleep as usize)
             .chain(std::iter::repeat_n(Activity::Repair, plan.repair as usize))
             .chain(std::iter::repeat_n(Activity::Guard, plan.guard as usize));
         for activity in hours {
-            if !self.rest_hour(activity, shelter) {
+            if !self.rest_hour(activity, &shelters) {
                 outcome.interrupted = Some(Interrupt::Cold);
                 break;
             }
@@ -184,38 +247,56 @@ impl Sim {
                 break;
             }
         }
-        if let Some(pl) = self.player_mut() {
-            pl.vitals.stamina.fill();
-            pl.vitals.mana.fill();
+        for (i, _) in shelters {
+            if let Some(pl) = self.actors.get_mut(&self.players[i].actor) {
+                pl.vitals.stamina.fill();
+                pl.vitals.mana.fill();
+            }
         }
         outcome
     }
 
-    /// False if the cold cut the hour short.
-    fn rest_hour(&mut self, activity: Activity, shelter: Shelter) -> bool {
+    /// False if the cold cut the hour short. Everyone standing rests through the same hour.
+    fn rest_hour(&mut self, activity: Activity, shelters: &[(usize, Shelter)]) -> bool {
         // Only a sleeper is under the covers.
         if activity == Activity::Sleep {
-            self.lying_in = Some(shelter);
+            for &(i, shelter) in shelters {
+                self.players[i].lying_in = Some(shelter);
+            }
         }
-        let mut quality = 0.0;
+        let mut quality = vec![0.0; shelters.len()];
         let mut woke = false;
         for _ in 0..60 {
-            quality += self.sleep_quality();
+            for (q, &(i, _)) in quality.iter_mut().zip(shelters) {
+                *q += self.sleep_quality(&self.players[i]);
+            }
             self.pass_time(HOUR / 60);
-            if self.freezing_to_death() {
+            if shelters
+                .iter()
+                .any(|&(i, _)| self.freezing_to_death(&self.players[i]))
+            {
                 woke = true;
                 break;
             }
         }
-        self.lying_in = None;
-        quality /= 60.0;
+        for &(i, _) in shelters {
+            self.players[i].lying_in = None;
+        }
         if woke {
             return false;
         }
+        for (q, &(i, _)) in quality.into_iter().zip(shelters) {
+            self.recover(i, activity, q / 60.0);
+        }
+        true
+    }
+
+    fn recover(&mut self, player: usize, activity: Activity, quality: f32) {
+        let c = &mut self.players[player];
         match activity {
             Activity::Sleep => {
-                self.needs.sleep_hour(quality);
-                if let Some(p) = self.player_mut() {
+                c.needs.sleep_hour(quality);
+                if let Some(p) = self.actors.get_mut(&c.actor) {
                     let v = &mut p.vitals;
                     v.stamina
                         .heal_burn(v.stamina.max * SLEEP_HEALS_BURNT_STAMINA * quality);
@@ -229,28 +310,26 @@ impl Sim {
                 }
             }
             Activity::Repair => {
-                self.weapon_durability = (self.weapon_durability + REPAIR_PER_HOUR).min(WEAPON_MAX);
+                c.weapon_durability = (c.weapon_durability + REPAIR_PER_HOUR).min(WEAPON_MAX);
             }
             Activity::Guard => {}
         }
-        true
     }
 
-    fn sleep_quality(&self) -> f32 {
-        match self.thermal() {
+    fn sleep_quality(&self, c: &PlayerCharacter) -> f32 {
+        match self.thermal_of(c) {
             Thermal::Freezing => FREEZING_SLEEP,
             Thermal::Cold => COLD_SLEEP,
-            _ if self.near_fire() => FIRESIDE_SLEEP,
+            _ if self.heat_of(c) > 0.0 => FIRESIDE_SLEEP,
             _ => 1.0,
         }
     }
 
-    fn freezing_to_death(&self) -> bool {
-        self.thermal() == Thermal::Freezing
-            && self.actors.values().any(|a| {
-                a.kind == ActorKind::Player
-                    && a.vitals.health.current < a.vitals.health.max * WAKE_HEALTH
-            })
+    fn freezing_to_death(&self, c: &PlayerCharacter) -> bool {
+        self.thermal_of(c) == Thermal::Freezing
+            && self
+                .actor(c.actor)
+                .is_some_and(|a| a.vitals.health.current < a.vitals.health.max * WAKE_HEALTH)
     }
 }
 

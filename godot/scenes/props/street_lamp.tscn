@@ -2,6 +2,12 @@
 
 [ext_resource type="ArrayMesh" path="res://assets/props/StreetLamp_Hanging.res" id="1_ubs05"]
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_ubs05"]
+size = Vector3(1.1000926, 0.6, 1.1020825)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_4krsv"]
+size = Vector3(0.16362864, 3.4, 0.16782267)
+
 [node name="StreetLamp" type="Node3D" unique_id=592522391]
 
 [node name="Model" type="MeshInstance3D" parent="." unique_id=976782277]
@@ -14,3 +20,13 @@ light_color = Color(1, 0.66, 0.34, 1)
 light_energy = 2.4
 omni_range = 11.0
 omni_attenuation = 1.6
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=711222028]
+
+[node name="@CollisionShape3D@131" type="CollisionShape3D" parent="Collider" unique_id=374747007]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42364627, 0.3, -6.198883e-06)
+shape = SubResource("BoxShape3D_ubs05")
+
+[node name="@CollisionShape3D@132" type="CollisionShape3D" parent="Collider" unique_id=329685369]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42165628, 1.7, 0.02001495)
+shape = SubResource("BoxShape3D_4krsv")

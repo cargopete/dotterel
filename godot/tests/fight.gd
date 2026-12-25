@@ -8,6 +8,10 @@ const POLICIES: Array[String] = ["passive", "mash", "turtle", "parry", "dodge", 
 const DUEL_LIMIT_S := 30.0
 const REACTION_S := 0.26
 const REACTION_SPREAD_S := 0.05
+## Two sides of the north-west corner of the east cottage (Village/Buildings/House3): well within
+## reach of each other, with the corner between.
+const CORNER_PLAYER := Vector3(18.76, 0.05, -18.25)
+const CORNER_BANDIT := Vector3(19.75, 0.05, -19.36)
 
 var _failures := 0
 var _main: Node3D
@@ -191,6 +195,7 @@ func _checks() -> void:
 	_player.start_attack()
 	await _frames(30)
 	_check(_player.guarding() and not _player.start_attack(), "guard cancels the recovery but not the wait for the next swing")
+	_check(_player._anim.current_animation == "guard", "and the swing clip gives way to the guard (%s)" % _player._anim.current_animation)
 	Input.action_release("guard")
 
 	# A press made just too early is kept.
@@ -200,6 +205,26 @@ func _checks() -> void:
 	_player.press("attack")
 	await _until(func(): return _player.swinging(), 0.5)
 	_check(_player.swinging(), "an early press is buffered into the next swing")
+
+	# The guard holds the blade up, whatever model and clip carry it.
+	await _frames(45)
+	var blade: MeshInstance3D = _player.find_child("Weapon", true, false).find_children("*", "MeshInstance3D", true, false)[0]
+	var height := func(): return (blade.global_transform * blade.mesh.get_aabb().get_center()).y
+	var at_rest: float = height.call()
+	Input.action_press("guard")
+	await _frames(10)
+	_check(height.call() > at_rest + 0.03, "guarding raises the blade (%.2f m from %.2f m)" % [height.call(), at_rest])
+	Input.action_release("guard")
+
+	# A guard held through a stun is not a fresh one.
+	b = await _setup(1.7, 1)
+	b.set_physics_process(false)
+	Input.action_press("guard")
+	await _frames(60)
+	_player.receive_attack(b, Bandit.OVERHEAD)
+	await _frames(46)
+	_check(_player.receive_attack(b, Bandit.SWING) != "parry", "a guard held through a stun does not parry")
+	Input.action_release("guard")
 
 	# The same blow, taken four ways.
 	var taken := {}
@@ -235,6 +260,7 @@ func _checks() -> void:
 
 	await _check_dead_stays_dead()
 	await _check_goes_round()
+	await _check_walls()
 	await _check_hit_window()
 	await _check_dodge()
 	await _check_ladder()
@@ -261,9 +287,11 @@ func _check_patrol() -> void:
 	var stride := 0.0
 	var last := b.global_position
 	var calm := true
+	var walked := false
 	for i in 60 * 30:
 		await physics_frame
 		calm = calm and b.state == Bandit.State.IDLE
+		walked = walked or b._anim.current_animation == "walk"
 		var moved := b.global_position - last
 		stride = maxf(stride, Vector2(moved.x, moved.z).length())
 		last = b.global_position
@@ -284,13 +312,14 @@ func _check_patrol() -> void:
 	var wanted := int(Bandit.PATROL_PAUSE_S * 60)
 	_check(pauses.size() == 3 and pauses.all(func(n): return absi(n - wanted) <= 3), "he pauses %.0f s at each: %s frames" % [Bandit.PATROL_PAUSE_S, pauses])
 	_check(stride < Bandit.SPEED / 60.0, "he walks his beat without jumps (longest step %.3f m)" % stride)
+	_check(walked, "and his legs walk it")
 	_check(_hp(_player.actor_id) == 100.0, "keeping your distance costs nothing")
 
 
 ## Walking into his range, or hitting him from outside it, brings him on to attack.
 func _check_aggro() -> void:
 	var b := await _setup(10.0, 1)
-	b.home = _main._on_ground(_main.ROAMER_HOME)
+	b.home = _main._on_ground(_main.CAMP_AT)
 	b.global_position = b.home
 	# West of his beat, where no house stands in the way.
 	_player.global_position = _main._on_ground(b.home + Vector3(-24, 0, 0)) + Vector3.UP * 0.05
@@ -316,6 +345,77 @@ func _check_aggro() -> void:
 	await _frames(30)
 	_check(b.state == Bandit.State.CHASE, "being hit brings him on from outside his range")
 	_check(await _until(func(): return b.state == Bandit.State.WINDUP, 10.0), "and he attacks")
+
+
+## Whether any of the world stands between two places, at chest height.
+func _walled(a: Vector3, b: Vector3) -> bool:
+	var up := Vector3.UP * 1.2
+	var ray := PhysicsRayQueryParameters3D.create(a + up, b + up, 1, [_player.get_rid()])
+	return not _player.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+
+## The player and one bandit at the given places, facing each other, with him held still.
+func _place(player_at: Vector3, bandit_at: Vector3) -> Bandit:
+	var b := await _setup(25.0, 1)
+	b.set_physics_process(false)
+	_player.global_position = player_at
+	_sim.set_position(_player.actor_id, player_at)
+	b.global_position = bandit_at
+	b.home = bandit_at
+	_sim.set_position(b.actor_id, bandit_at)
+	var to := bandit_at - player_at
+	_look_at(b)
+	_player._visual.rotation.y = atan2(-to.x, -to.z)
+	b.rotation.y = atan2(to.x, to.z)
+	await _frames(2)
+	return b
+
+
+## Puts the blow itself in the air, with no wind-up to walk him elsewhere.
+func _strike(b: Bandit) -> void:
+	b._timing = _sim.attack_timing(Bandit.SWING)
+	b.attack = Bandit.SWING
+	b._landed = false
+	b._enter(Bandit.State.STRIKE)
+	b.set_physics_process(true)
+	await _frames(20)
+	b.set_physics_process(false)
+
+
+## A house between them stops blows both ways, and stops him starting on the player at all.
+func _check_walls() -> void:
+	var b := await _place(CORNER_PLAYER, CORNER_BANDIT)
+	_check(_walled(CORNER_PLAYER, CORNER_BANDIT), "the corner of the house is between them")
+	var before := _hp(b.actor_id)
+	var blade := _sim.weapon_durability()
+	_check(_player.start_attack(), "swing at the corner starts")
+	await _frames(45)
+	_check(_hp(b.actor_id) == before and _sim.weapon_durability() == blade, "the player cannot cut him through the wall (bandit %.0f of %.0f)" % [_hp(b.actor_id), before])
+
+	b = await _place(CORNER_PLAYER, CORNER_BANDIT)
+	await _strike(b)
+	_check(_hp(_player.actor_id) == 100.0, "he cannot hit through the wall (player %.0f)" % _hp(_player.actor_id))
+	# The same forced blow in the open, so the check above cannot pass by never striking.
+	b = await _place(Vector3(0, 0.05, 0), Vector3(0, 0.05, -1.5))
+	await _strike(b)
+	_check(_hp(_player.actor_id) < 100.0, "the same blow lands in the open")
+
+	# The whole depth of the house between them, well inside his range.
+	var hidden := Vector3(23, 0.05, -7.2)
+	var post := Vector3(23, 0.05, -19.9)
+	b = await _place(hidden, post)
+	_check(_walled(hidden, post) and hidden.distance_to(post) < Bandit.AGGRO_RANGE, "the house hides the player, %.1f m off" % hidden.distance_to(post))
+	b.set_physics_process(true)
+	await _frames(60)
+	_check(b.state == Bandit.State.IDLE, "he does not notice the player through the house (%s)" % Bandit.State.keys()[b.state])
+	b.on_struck(_sim.apply_hit(b.actor_id, 5.0, 5.0))
+	await _frames(30)
+	_check(b.state != Bandit.State.IDLE, "a hit brings him on all the same")
+	# The same distance with nothing between, so the check above cannot pass by his being blind.
+	b = await _place(Vector3(0, 0.05, 0), Vector3(0, 0.05, -hidden.distance_to(post)))
+	b.set_physics_process(true)
+	await _frames(5)
+	_check(b.state == Bandit.State.CHASE, "in the open he notices at that distance")
 
 
 ## Something solid between them, dead ahead: he goes round it instead of pressing into it.

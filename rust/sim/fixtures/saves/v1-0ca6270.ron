@@ -1,0 +1,61 @@
+V1((
+    clock: (
+        seconds: 32500,
+    ),
+    needs: (
+        food: 1000.0,
+        drink: 1000.0,
+        rest: 1000.0,
+    ),
+    actors: {
+        1: (
+            kind: Player,
+            vitals: (
+                health: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (1.5, 0.5, -3.25),
+        ),
+        2: (
+            kind: Dummy,
+            vitals: (
+                health: (
+                    current: 100.0,
+                    burnt: 0.0,
+                    max: 100.0,
+                ),
+                stamina: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+                mana: (
+                    current: 0.0,
+                    burnt: 0.0,
+                    max: 0.0,
+                ),
+            ),
+            stability: (
+                value: 100.0,
+            ),
+            position: (0.0, 0.0, 0.0),
+        ),
+    },
+    next_id: 3,
+))
