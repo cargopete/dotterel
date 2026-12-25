@@ -59,6 +59,9 @@ enum State { IDLE, CHASE, GUARD, WINDUP, STRIKE, RECOVER, STAGGERED, DOWN, FLEE,
 var sim: SimWorld
 var actor_id := 0
 var target: Player
+## Returns the players who can be gone for, never empty. Without it, `target` stays as set.
+var targets: Callable
+var _retarget_t := 0.0
 var home := Vector3.ZERO
 var state := State.IDLE
 var attack := SWING
@@ -117,6 +120,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y -= GRAVITY * delta
 	_t += delta
+	_choose_target(delta)
 	var to := target.global_position - global_position
 	to.y = 0.0
 	var dist := to.length()
@@ -217,6 +221,26 @@ func _way_to(goal: Vector3) -> Vector3:
 
 func _along_ground(to: Vector3) -> float:
 	return Vector2(to.x - global_position.x, to.z - global_position.z).length()
+
+
+## The nearest standing player, looked at again every second. A blow under way is seen through.
+func _choose_target(delta: float) -> void:
+	if not targets.is_valid():
+		return
+	_retarget_t -= delta
+	var list: Array[Player] = targets.call()
+	if is_instance_valid(target) and list.has(target) \
+			and (_retarget_t > 0.0 or state == State.WINDUP or state == State.STRIKE):
+		return
+	_retarget_t = 1.0
+	var best := list[0]
+	for p in list:
+		if p.global_position.distance_squared_to(global_position) < best.global_position.distance_squared_to(global_position):
+			best = p
+	if best != target:
+		target = best
+		# A swing already in the air is not news.
+		_saw_swing = best.swinging()
 
 
 ## What the mesh does not know of, such as anything put down after the bake, still stops him: turn

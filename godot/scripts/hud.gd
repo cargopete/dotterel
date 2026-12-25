@@ -17,6 +17,8 @@ const EFFECT_COLOURS := {
 var sim: SimWorld
 var player: Player
 var router: InputRouter
+## Whose lost controller is named here: -1 for anyone's, 0 once P2 has a half that says its own.
+var notice_slot := -1
 ## Returns the live Array[Bandit].
 var bandits: Callable
 ## Returns what E would do now, or "".
@@ -246,7 +248,7 @@ func _update_food() -> void:
 
 func _process(delta: float) -> void:
 	_help.text = Glyphs.pad_help() if Glyphs.uses_pad(player.input) else HELP
-	_notice.text = router.notice() if router else ""
+	_notice.text = router.notice(notice_slot) if router else ""
 	_update_food()
 	_update_tracker()
 	_prompt.text = prompt.call()
