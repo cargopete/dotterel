@@ -2,8 +2,17 @@
 
 [ext_resource type="ArrayMesh" path="res://assets/props/WheelBarrow.res" id="1_nkv8w"]
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_8rha2"]
+size = Vector3(0.77271926, 0.7, 2.5888457)
+
 [node name="WheelBarrow" type="Node3D" unique_id=1185971283]
 
 [node name="Model" type="MeshInstance3D" parent="." unique_id=1510729403]
 transform = Transform3D(1.6886346, 0, 0, 0, 1.6886346, 0, 0, 0, 1.6886346, 0, 0.35, -1.0585146)
 mesh = ExtResource("1_nkv8w")
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=380934401]
+
+[node name="@CollisionShape3D@129" type="CollisionShape3D" parent="Collider" unique_id=1522526650]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.9802322e-08, 0.35, 5.9604645e-06)
+shape = SubResource("BoxShape3D_8rha2")

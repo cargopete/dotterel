@@ -307,6 +307,19 @@ mod tests {
         }
     }
 
+    /// Written by `main` 86cd52a, villagers in: a quest under way, two flags, a fire and a bag.
+    #[test]
+    fn a_save_from_main_with_a_quest_under_way_loads_and_is_written_back_unchanged() {
+        let text = include_str!("../fixtures/saves/main-86cd52a.ron");
+        let sim = save::from_str(text).unwrap();
+        assert_eq!(sim.journal.quests["cold_hearth"].stage, "road");
+        assert!(sim.journal.flags.contains("knows_far_bank"));
+        assert!(sim.journal.flags.contains("refused_reeve"));
+        assert_eq!((sim.fires.len(), sim.loot.len()), (1, 1));
+        assert!((1..=6).all(|id| sim.taken.contains(&id)));
+        assert_eq!(save::to_string(&sim).unwrap().trim_end(), text.trim_end());
+    }
+
     #[test]
     fn saving_over_any_of_them_keeps_it() {
         for (i, (build, text)) in WRITTEN_BY.into_iter().enumerate() {

@@ -158,7 +158,8 @@ impl Container {
         self.items
             .iter()
             .map(|(id, n)| item(*id).weight * *n as f32)
-            .sum()
+            // Not `sum()`: an empty float sum is -0.0, which prints as "-0.0 kg".
+            .fold(0.0, |total, w| total + w)
     }
 
     pub fn count(&self, id: ItemId) -> u32 {
@@ -451,11 +452,11 @@ impl Inventory {
             .map_or(0.0, |p| p.contents.weight() / pack(p.id).capacity)
     }
 
-    /// Empties the pouch of everything but quest items.
+    /// Empties the pouch of everything but quest items and a bedroll: there is no other to be had.
     pub fn rob_pouch(&mut self) {
-        let quest = |id: &ItemId| item(*id).category == Category::Quest;
-        self.pouch.items.retain(|id, _| quest(id));
-        self.pouch.made.retain(|id, _| quest(id));
+        let kept = |id: &ItemId| *id == ItemId::Bedroll || item(*id).category == Category::Quest;
+        self.pouch.items.retain(|id, _| kept(id));
+        self.pouch.made.retain(|id, _| kept(id));
     }
 
     pub fn summary(&self) -> String {

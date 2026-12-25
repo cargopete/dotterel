@@ -102,6 +102,8 @@ pub fn recipes() -> &'static [Recipe] {
 pub enum CookError {
     #[error("You need a lit fire.")]
     NoFire,
+    #[error("You cannot cook with enemies about.")]
+    Enemies,
     #[error("There is no such recipe.")]
     Unknown,
     #[error("You lack the ingredients.")]
@@ -149,6 +151,9 @@ impl Sim {
         let Some(i) = self.index_of(actor).filter(|_| self.near_fire_for(actor)) else {
             return Err(CookError::NoFire);
         };
+        if self.enemy_near() {
+            return Err(CookError::Enemies);
+        }
         let recipe = recipes()
             .iter()
             .find(|r| r.output == output)
@@ -171,7 +176,7 @@ impl Sim {
             return Err(CookError::NoRoom);
         }
         self.players[i].inventory = inventory;
-        self.pass_time(seconds);
+        self.wait(seconds);
         Ok(())
     }
 
@@ -181,6 +186,15 @@ impl Sim {
     }
 
     pub fn eat_for(&mut self, actor: ActorId, id: ItemId) -> Option<Eaten> {
+        self.eat_where(actor, id, None)
+    }
+
+    /// `eat` from P1's pockets or worn pack only, for a row of the inventory panel.
+    pub fn eat_from(&mut self, from_pack: bool, id: ItemId) -> Option<Eaten> {
+        self.eat_where(self.players[0].actor, id, Some(from_pack))
+    }
+
+    fn eat_where(&mut self, actor: ActorId, id: ItemId, only: Option<bool>) -> Option<Eaten> {
         let i = self.index_of(actor)?;
         let def = item(id);
         if !def.usable() {
@@ -191,6 +205,7 @@ impl Sim {
             .inventory
             .units(id)
             .into_iter()
+            .filter(|(_, in_pack)| only.is_none_or(|from_pack| *in_pack == from_pack))
             .min_by_key(|(made, _)| (freshness(id, *made, now) == Freshness::Spoiled, *made))?;
         self.players[i].inventory.take_unit(id, made, from_pack);
         let freshness = freshness(id, made, now);
@@ -279,6 +294,18 @@ mod tests {
     }
 
     #[test]
+    fn a_dying_fire_does_not_warm_the_whole_dish() {
+        let mut sim = camp();
+        sim.clock.seconds = 27 * HOUR;
+        sim.fires[0].out_at = sim.clock.seconds + 60;
+        sim.warmth = 10.0;
+        give(&mut sim, ItemId::RawMeat, 1);
+        give(&mut sim, ItemId::Berries, 2);
+        sim.cook(ItemId::Stew).unwrap();
+        assert!(sim.warmth < 20.0, "warmth {}", sim.warmth);
+    }
+
+    #[test]
     fn raw_spoils_before_cooked_and_spoiled_will_not_cook() {
         let mut sim = camp();
         give(&mut sim, ItemId::RawMeat, 2);
@@ -364,6 +391,25 @@ mod tests {
             Freshness::Spoiled
         );
         assert_eq!(sim.eat(ItemId::Berries), None);
+    }
+
+    #[test]
+    fn eating_from_one_container_leaves_the_other() {
+        let mut sim = Sim::default();
+        sim.inventory
+            .pack
+            .as_mut()
+            .unwrap()
+            .contents
+            .add_made(ItemId::Berries, 0);
+        sim.pass_time(HOUR);
+        let now = sim.clock.seconds;
+        sim.inventory.pouch.add_made(ItemId::Berries, now);
+        assert!(sim.eat_from(false, ItemId::Berries).is_some());
+        assert_eq!(sim.inventory.pouch.count(ItemId::Berries), 0);
+        assert_eq!(sim.eat_from(false, ItemId::Berries), None);
+        assert!(sim.eat_from(true, ItemId::Berries).is_some());
+        assert_eq!(sim.inventory.count(ItemId::Berries), 0);
     }
 
     #[test]

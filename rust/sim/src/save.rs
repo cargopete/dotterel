@@ -191,11 +191,13 @@ pub fn to_string(sim: &Sim) -> Result<String, SaveError> {
 }
 
 pub fn from_str(s: &str) -> Result<Sim, SaveError> {
-    match ron::from_str(s)? {
-        SaveFile::V1(v1) => Ok(solo(SaveV2::from(v1))),
-        SaveFile::V2(v2) => Ok(solo(*v2)),
-        SaveFile::V3(v3) => party(*v3),
-    }
+    let mut sim = match ron::from_str(s)? {
+        SaveFile::V1(v1) => solo(SaveV2::from(v1)),
+        SaveFile::V2(v2) => solo(*v2),
+        SaveFile::V3(v3) => party(*v3)?,
+    };
+    sim.ensure_bedroll();
+    Ok(sim)
 }
 
 fn solo(v: SaveV2) -> Sim {
@@ -264,7 +266,7 @@ mod tests {
     use super::*;
     use crate::ActorKind;
     use crate::attacks::AttackId;
-    use crate::inventory::ItemId;
+    use crate::inventory::{ItemId, POUCH_CAPACITY};
 
     #[test]
     fn round_trips() {
@@ -305,6 +307,41 @@ mod tests {
         assert_eq!(sim.player_position(), [4.0, 0.0, 4.0]);
         assert_eq!(sim.inventory, Inventory::starting());
         assert!(to_string(&sim).unwrap().starts_with("V2("));
+    }
+
+    #[test]
+    fn a_save_from_before_the_bedroll_gets_one() {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        assert!(sim.inventory.take(ItemId::Bedroll, 1));
+        let loaded = from_str(&to_string(&sim).unwrap()).unwrap();
+        assert_eq!(loaded.inventory.count(ItemId::Bedroll), 1);
+
+        // A full pouch sends it to the worn pack.
+        assert!(sim.inventory.pouch.weight() > 0.0);
+        while sim.inventory.pouch.weight() < POUCH_CAPACITY - 0.5 {
+            sim.inventory.pouch.add(ItemId::Water, 1);
+        }
+        let loaded = from_str(&to_string(&sim).unwrap()).unwrap();
+        assert!(loaded.inventory.pouch.weight() <= POUCH_CAPACITY);
+        assert_eq!(loaded.inventory.count(ItemId::Bedroll), 1);
+    }
+
+    #[test]
+    fn a_load_never_makes_a_second_bedroll() {
+        let mut laid = Sim::default();
+        laid.spawn(ActorKind::Player);
+        assert!(laid.lay_bedroll());
+        let mut thrown = Sim::default();
+        thrown.spawn(ActorKind::Player);
+        assert!(thrown.drop_item(true, ItemId::Bedroll, 1));
+        let mut left_behind = Sim::default();
+        left_behind.spawn(ActorKind::Player);
+        left_behind.inventory.drop_pack([9.0, 0.0, 9.0]);
+        for sim in [laid, thrown, left_behind] {
+            let text = to_string(&sim).unwrap();
+            assert_eq!(to_string(&from_str(&text).unwrap()).unwrap(), text);
+        }
     }
 
     #[test]

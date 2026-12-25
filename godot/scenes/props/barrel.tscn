@@ -2,8 +2,17 @@
 
 [ext_resource type="ArrayMesh" path="res://assets/props/Barrel.res" id="1_i1o76"]
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_mvosc"]
+size = Vector3(0.692208, 0.95, 0.6878139)
+
 [node name="Barrel" type="Node3D" unique_id=1147539340]
 
 [node name="Model" type="MeshInstance3D" parent="." unique_id=341924013]
 transform = Transform3D(1.1563783, 0, 0, 0, 0, -1.1563783, 0, 1.1563783, 0, -3.4462758e-08, 0.4709059, 0)
 mesh = ExtResource("1_i1o76")
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=848693324]
+
+[node name="@CollisionShape3D@125" type="CollisionShape3D" parent="Collider" unique_id=1145175170]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.9802322e-08, 0.475, 0)
+shape = SubResource("BoxShape3D_mvosc")

@@ -5,12 +5,23 @@ extends Node
 ## Every one-shot sound as it starts.
 signal played(cue: String)
 
+## Decibels on top of the stream. For one-shot effects this is what arrives at the camera from the
+## player's side; birds and fire fade with distance on Godot's own curve.
 const LEVELS_DB := {
-	"step": -14.0, "swing": -10.0, "dodge": -12.0, "hit": -3.0, "heavy_hit": 0.0, "fall": -2.0,
-	"hurt": 0.0, "windup": -2.0, "pickup": -8.0, "pack": -8.0, "robin": 4.0, "owl": 2.0,
-	"fire": -6.0,
+	"step": -8.0, "swing": -4.0, "dodge": -6.0, "jump": -5.0, "land": -1.0,
+	"hit": 3.0, "heavy_hit": 6.0, "fall": 4.0, "hurt": 6.0,
+	"block": 2.0, "parry": 5.0, "guard_break": 6.0,
+	"windup": 4.0, "overhead": 6.0, "pickup": -2.0, "pack": -2.0,
+	"robin": 4.0, "owl": 2.0, "fire": -6.0,
 }
 const AMBIENT := ["robin", "owl"]
+## How far the camera is from the player it follows.
+const CAMERA_DISTANCE := 4.5
+## A wall can pull the camera in close; a one-shot then gets no more than this much louder.
+const CLOSE_BOOST_DB := 3.0
+## The player's own blows are not placed in the world. Without this they would come out louder
+## than the same level heard from the camera.
+const OWN_DB := -3.0
 ## Louder wind up to this height.
 const WINDY_HEIGHT := 14.0
 ## Seconds between bird calls. Long, because the quiet is the point.
@@ -48,6 +59,8 @@ func follow_player(p: Player) -> void:
 	_add_walker(p)
 	p.swung.connect(func(): cue("swing", p.global_position))
 	p.dodged.connect(func(): cue("dodge", p.global_position))
+	p.jumped.connect(func(): cue("jump", p.global_position))
+	p.landed.connect(func(): cue("land", p.global_position))
 	p.struck.connect(func(target: Node3D, result: String): _on_blow("hit", target, result))
 	p.hurt.connect(func(result: String): _on_blow("hurt", p, result))
 
@@ -74,10 +87,34 @@ func set_views(cameras: Array[Camera3D], apart: float) -> void:
 ## Plays a sound once at a point in the world.
 func cue(sound: String, at: Vector3) -> void:
 	var p := _source(sound)
+	if sound not in AMBIENT:
+		# Godot's default reach lifted these past its 3 dB cap at camera distance, which
+		# flattened the loud ones together.
+		p.unit_size = CAMERA_DISTANCE
+		p.max_db = p.volume_db + CLOSE_BOOST_DB
+	_start(p)
+	p.global_position = at + Vector3.UP
+	_play(p, sound)
+
+
+## Plays a sound once that stays with the listener. A killing blow is followed at once by waking
+## somewhere else, which would leave a sound placed in the world far behind.
+func cue_own(sound: String) -> void:
+	var p := AudioStreamPlayer.new()
+	p.stream = _streams[sound]
+	p.volume_db = LEVELS_DB[sound] + OWN_DB
+	p.bus = "Effects"
+	_start(p)
+	_play(p, sound)
+
+
+func _start(p: Node) -> void:
 	p.finished.connect(p.queue_free)
 	p.pitch_scale = _rng.randf_range(0.93, 1.07)
 	add_child(p)
-	p.global_position = at + Vector3.UP
+
+
+func _play(p: Node, sound: String) -> void:
 	p.play()
 	played.emit(sound)
 
@@ -117,18 +154,26 @@ func _on_blow(sound: String, victim: Node3D, result: String) -> void:
 	if result.is_empty() or result == "dodged":
 		return
 	var reaction := result.get_slice("+", 0)
-	# A blow taken on the guard lands, but does not wound.
-	if reaction in ["block", "parry"]:
-		sound = "hit"
-	var heavy := sound == "hit" and reaction in ["stagger", "knockdown"]
-	cue("heavy_hit" if heavy else sound, victim.global_position)
+	# A blow met by a guard sounds like what the guard did, whoever's it was.
+	if reaction in ["block", "parry", "guard_break"]:
+		sound = reaction
+	elif sound == "hit" and reaction in ["stagger", "knockdown"]:
+		sound = "heavy_hit"
+	_blow_cue(sound, victim)
 	if reaction == "knockdown" or result.ends_with("+dead"):
-		cue("fall", victim.global_position)
+		_blow_cue("fall", victim)
+
+
+func _blow_cue(sound: String, victim: Node3D) -> void:
+	if victim == player:
+		cue_own(sound)
+	else:
+		cue(sound, victim.global_position)
 
 
 func _on_bandit_state(state: Bandit.State, b: Bandit) -> void:
 	if state == Bandit.State.WINDUP:
-		cue("windup", b.global_position)
+		cue("overhead" if b.attack == Bandit.OVERHEAD else "windup", b.global_position)
 	elif state == Bandit.State.STRIKE:
 		cue("swing", b.global_position)
 

@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export XDG_DATA_HOME="$PWD/.godot-user"
 # A fixed frame rate makes the run faster than real time and independent of the machine's speed.
-run=(godot --path godot --fixed-fps 60 -s res://tests/playthrough.gd)
+run=(godot --path godot --audio-driver Dummy --fixed-fps 60 -s res://tests/playthrough.gd)
 if [[ $# -gt 0 ]]; then
     mkdir -p "$1"
     dir=$(cd "$1" && pwd)
@@ -16,13 +16,20 @@ if [[ $# -gt 0 ]]; then
 else
     run+=(--headless)
 fi
+# macOS has no `timeout`; Homebrew coreutils may install it as `gtimeout`. With neither, run unlimited.
+for limit in timeout gtimeout; do
+    if command -v "$limit" >/dev/null; then
+        run=("$limit" 180s "${run[@]}")
+        break
+    fi
+done
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 status=0
-timeout 180s "${run[@]}" >"$log" 2>&1 || status=$?
+"${run[@]}" >"$log" 2>&1 || status=$?
 grep -E '^(take|ok|FAIL|SCRIPT ERROR)|failure' "$log" || true
 # Godot reports a script error and carries on, so an exit code of 0 is not enough.
-if (( status != 0 )) || grep -q '^SCRIPT ERROR' "$log"; then
+if ! tools/check.sh --scan-log "$log" || (( status != 0 )); then
     echo "playthrough failed (exit $status), last lines:" >&2
     tail -n 20 "$log" >&2
     exit 1

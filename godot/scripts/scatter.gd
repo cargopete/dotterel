@@ -20,11 +20,25 @@ extends Node3D
 @export var keep_vistas_clear := false
 ## Gives every instance a collider on the world layer, shaped to its mesh.
 @export var solid := false
+@export var casts_shadow := true
+## Side of the square cells, in metres, that get a MultiMesh each, so that cells out of view are
+## culled. 0 keeps one MultiMesh for the whole map.
+@export var chunk_size := 0.0
+## Cells whose centre is further than this from the camera are not drawn. 0 draws at any distance.
+@export var range_end := 0.0
+
+
+## For comparing old and new vegetation on one build: DOTTEREL_OLD_VEG=1 restores both the old
+## plants and the old sun shadows, =plants or =shadows only that one.
+static func old_look(part: String) -> bool:
+	return OS.get_environment("DOTTEREL_OLD_VEG") in ["1", part]
 
 
 func _ready() -> void:
 	var pieces: Array = []
-	_collect(load(scene_path).instantiate(), Transform3D.IDENTITY, pieces)
+	var template: Node = load(scene_path).instantiate()
+	_collect(template, Transform3D.IDENTITY, pieces)
+	template.free()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var spots: Array[Transform3D] = []
@@ -60,16 +74,41 @@ func _ready() -> void:
 		if not solid and Vector2(x - bed.x, z - bed.y).length() < bed.z:
 			continue
 		spots.append(Transform3D(basis, Vector3(x, h - sink, z)))
-	for p: Array in pieces:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = p[0]
-		mm.instance_count = spots.size()
-		for i in spots.size():
-			mm.set_instance_transform(i, spots[i] * (p[1] as Transform3D))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		add_child(mmi)
+	var old := old_look("plants")
+	var cells := {}
+	for spot in spots:
+		var cell := Vector2i.ZERO
+		if chunk_size > 0.0 and not old:
+			cell = Vector2i(floori(spot.origin.x / chunk_size), floori(spot.origin.z / chunk_size))
+		if not cells.has(cell):
+			cells[cell] = []
+		cells[cell].append(spot)
+	for cell: Vector2i in cells:
+		var here: Array = cells[cell]
+		# Each cell's node sits among its plants; one MultiMesh for the map stays at the origin.
+		var centre := Vector3.ZERO
+		if chunk_size > 0.0 and not old:
+			var height := 0.0
+			for spot: Transform3D in here:
+				height += spot.origin.y
+			centre = Vector3((cell.x + 0.5) * chunk_size, height / here.size(), (cell.y + 0.5) * chunk_size)
+		for p: Array in pieces:
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = p[0]
+			mm.instance_count = here.size()
+			for i in here.size():
+				var xf: Transform3D = here[i] * (p[1] as Transform3D)
+				xf.origin -= centre
+				mm.set_instance_transform(i, xf)
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.position = centre
+			if not old:
+				mmi.visibility_range_end = range_end
+				if not casts_shadow:
+					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mmi)
 	if solid:
 		_add_colliders(pieces, spots)
 

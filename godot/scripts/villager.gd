@@ -46,6 +46,8 @@ static func make(talk: Dialogue, character: String, hidden: Array) -> Villager:
 		v.anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	v.anim.autoplay = IDLE
 
+	# Layer 3: bodies stop at a villager, but the camera arm, which only sees layer 1, does not.
+	v.collision_layer = 4
 	var shape := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.4

@@ -10,6 +10,7 @@ use crate::food::{Effect, WARMED_C};
 use crate::inventory::{Container, ItemId, LootBag, PICKUP_RANGE, distance};
 use crate::modifiers::{self, Modifiers};
 use crate::quest::{Event, Journal, QuestBook, QuestError};
+use crate::rest::Shelter;
 use crate::rng::Rng;
 use crate::temperature::{self, Thermal};
 use crate::vitals::Vitals;
@@ -131,6 +132,17 @@ impl Default for Sim {
 }
 
 impl Sim {
+    /// For a new game, which would otherwise repeat the last one's ambushes. Tests keep the
+    /// default, and a load brings back the saved dice.
+    pub fn seed_rng(&mut self, seed: u64) {
+        self.rng = Rng(seed);
+    }
+
+    /// Takes an actor out of the world for good, so that it is not saved either.
+    pub fn despawn(&mut self, id: ActorId) {
+        self.actors.remove(&id);
+    }
+
     pub fn spawn(&mut self, kind: ActorKind) -> ActorId {
         let id = self.insert_actor(kind);
         // The first player actor is P1's.
@@ -173,8 +185,12 @@ impl Sim {
     }
 
     fn felt_of(&self, c: &PlayerCharacter) -> f32 {
+        self.felt_under(c, c.lying_in)
+    }
+
+    fn felt_under(&self, c: &PlayerCharacter, cover: Option<Shelter>) -> f32 {
         let felt = temperature::felt(self.ambient_of(c), self.heat_of(c));
-        let felt = c.lying_in.map_or(felt, |s| s.felt(felt));
+        let felt = cover.map_or(felt, |s| s.felt(felt));
         if c.effects.contains_key(&Effect::Warmed) {
             // A warm meal takes the chill off; it never makes anyone too hot.
             (felt + WARMED_C).min(felt.max(temperature::HOT_C))
@@ -185,6 +201,11 @@ impl Sim {
 
     pub(crate) fn thermal_of(&self, c: &PlayerCharacter) -> Thermal {
         temperature::thermal(self.felt_of(c))
+    }
+
+    /// What P1 lying down here would feel, under the bed or bedroll in reach.
+    pub fn sleep_thermal(&self) -> Thermal {
+        temperature::thermal(self.felt_under(&self.players[0], Some(self.shelter())))
     }
 
     fn modifiers_of(&self, c: &PlayerCharacter) -> Modifiers {
@@ -240,18 +261,27 @@ impl Sim {
     }
 
     pub fn spend_stamina(&mut self, id: ActorId, amount: f32) -> bool {
-        let Some(kind) = self.actor(id).map(|a| a.kind) else {
-            return false;
-        };
-        let mult = if kind == ActorKind::Player {
+        let mult = self.burn_multiplier(id);
+        self.actors
+            .get_mut(&id)
+            .is_some_and(|a| a.vitals.spend_stamina(amount, mult))
+    }
+
+    /// One step of sprinting; false means walk, because stamina ran out and has not come back.
+    pub fn sprint(&mut self, id: ActorId, amount: f32) -> bool {
+        let mult = self.burn_multiplier(id);
+        self.actors
+            .get_mut(&id)
+            .is_some_and(|a| a.vitals.sprint(amount, mult))
+    }
+
+    fn burn_multiplier(&self, id: ActorId) -> f32 {
+        if self.actor(id).is_some_and(|a| a.kind == ActorKind::Player) {
             let c = self.character(id).unwrap_or(&self.players[0]);
             self.modifiers_of(c).stamina_burn
         } else {
             1.0
-        };
-        self.actors
-            .get_mut(&id)
-            .is_some_and(|a| a.vitals.spend_stamina(amount, mult))
+        }
     }
 
     pub fn apply_hit(&mut self, id: ActorId, damage: f32, impact: f32) -> Option<HitOutcome> {
@@ -449,6 +479,26 @@ impl Sim {
         true
     }
 
+    /// Every one of an item the party still has a claim on: carried, in a dropped pack, or
+    /// lying in a bag. A partner's counts, as they can put it down for the other.
+    pub fn owned(&self, id: ItemId) -> u32 {
+        let carried: u32 = self
+            .players
+            .iter()
+            .map(|c| {
+                let pack = c.inventory.pack.as_ref();
+                c.inventory.pouch.count(id) + pack.map_or(0, |p| p.contents.count(id))
+            })
+            .sum();
+        let bags: u32 = self.loot.values().map(|b| b.contents.count(id)).sum();
+        carried + bags
+    }
+
+    /// Puts a collected world pickup back where it lay.
+    pub fn restore_pickup(&mut self, pickup: u32) {
+        self.taken.remove(&pickup);
+    }
+
     pub fn build_fire(&mut self) -> bool {
         self.build_fire_for(self.players[0].actor)
     }
@@ -502,7 +552,19 @@ impl Sim {
         };
         let at = self.character_position(actor);
         if self.standing().all(|other| other == i) {
+            // The chill is charged on the temperature when the blow fell, and nobody blacked
+            // out can act on it, so the lost hours burn no stamina. Nobody else is standing.
+            let burnt: Vec<(ActorId, f32)> = self
+                .players
+                .iter()
+                .filter_map(|c| Some((c.actor, self.actors.get(&c.actor)?.vitals.stamina.burnt)))
+                .collect();
             self.pass_time(6 * HOUR);
+            for (id, burnt) in burnt {
+                if let Some(a) = self.actors.get_mut(&id) {
+                    a.vitals.stamina.burnt = burnt;
+                }
+            }
         }
         let c = &mut self.players[i];
         c.inventory.rob_pouch();
@@ -596,6 +658,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::Inventory;
     use crate::needs::Needs;
     use crate::temperature::FIRE_RANGE;
     use crate::temperature::WARMTH_MAX;
@@ -787,6 +850,25 @@ mod tests {
     }
 
     #[test]
+    fn owned_counts_a_dropped_pack_and_bags() {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        sim.inventory = Inventory::starting();
+        assert!(sim.drop_item(true, ItemId::Firewood, 1));
+        assert!(sim.inventory.drop_pack([50.0, 0.0, 0.0]));
+        assert_eq!(sim.inventory.count(ItemId::Firewood), 0);
+        assert_eq!(sim.owned(ItemId::Firewood), 4);
+    }
+
+    #[test]
+    fn a_restored_pickup_can_be_taken_again() {
+        let mut sim = Sim::default();
+        assert!(sim.pick_up(7, ItemId::Firewood));
+        sim.restore_pickup(7);
+        assert!(sim.pick_up(7, ItemId::Firewood));
+    }
+
+    #[test]
     fn freezing_kills_slowly() {
         let mut sim = Sim::default();
         let p = sim.spawn(ActorKind::Player);
@@ -805,9 +887,39 @@ mod tests {
         sim.actor_mut(p).unwrap().position = [3.0, 0.0, 4.0];
         sim.defeat();
         assert_eq!(sim.inventory.pouch.weight(), 0.0);
+        let summary = sim.inventory.summary();
+        assert!(summary.starts_with("Pouch 0.0/5 kg: empty"), "{summary}");
         assert_eq!(sim.inventory.dropped_at(), Some([3.0, 0.0, 4.0]));
         let h = sim.actor(p).unwrap().vitals.health;
         assert_eq!((h.burnt, h.current), (25.0, 37.5));
+    }
+
+    #[test]
+    fn defeat_leaves_the_only_bedroll_in_the_pouch() {
+        let mut sim = Sim::default();
+        sim.spawn(ActorKind::Player);
+        assert!(sim.lay_bedroll());
+        assert!(sim.roll_up_bedroll());
+        let pouch = sim.inventory.pouch.count(ItemId::Bedroll);
+        let carried = sim.inventory.count(ItemId::Bedroll);
+        assert_eq!((pouch, carried), (1, 1), "rolled up into the pouch");
+        sim.defeat();
+        assert_eq!(sim.inventory.count(ItemId::Bedroll), 1);
+        assert_eq!(
+            sim.inventory.pouch.weight(),
+            crate::inventory::item(ItemId::Bedroll).weight
+        );
+    }
+
+    #[test]
+    fn a_night_defeat_burns_no_stamina() {
+        let mut sim = Sim::default();
+        let p = sim.spawn(ActorKind::Player);
+        sim.clock = WorldClock { seconds: 23 * HOUR };
+        sim.warmth = 60.0;
+        sim.actor_mut(p).unwrap().vitals.stamina.burn(10.0);
+        sim.defeat();
+        assert_eq!(sim.actor(p).unwrap().vitals.stamina.burnt, 10.0);
     }
 
     #[test]

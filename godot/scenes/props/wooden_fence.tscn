@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/medieval_village/Prop_WoodenFence_Single.gltf" id="1_tstj3"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_leq83"]
+size = Vector3(2.0640998, 0.80985653, 0.1198)
+
+[node name="WoodenFence" type="Node3D" unique_id=1548204107]
+
+[node name="Prop_WoodenFence_Single2" type="Node3D" parent="." unique_id=1481343296 instance=ExtResource("1_tstj3")]
+
+[node name="Collider" type="StaticBody3D" parent="." unique_id=1549611112]
+
+[node name="@CollisionShape3D@136" type="CollisionShape3D" parent="Collider" unique_id=1392061070]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.00054991245, 0.40492827, 0)
+shape = SubResource("BoxShape3D_leq83")

@@ -98,8 +98,11 @@ func _run() -> void:
 
 func _check_files() -> void:
 	_check(_main.villagers.size() == 3, "three villagers stand in Hollin Bridge")
+	var arm: SpringArm3D = _player.find_children("*", "SpringArm3D", true, false)[0]
 	for v: Villager in _main.villagers:
 		_check(v.anim.current_animation == "Idle", "%s idles" % v.dialogue.id)
+		_check(v.collision_layer & _player.collision_mask != 0 and v.collision_layer & arm.collision_mask == 0,
+				"%s stops the player but not the camera" % v.dialogue.id)
 		for i in _main.pickups.size():
 			var gap: float = v.global_position.distance_to(_main.pickups[i].global_position)
 			if gap < 1.5:
@@ -191,6 +194,14 @@ func _check_use_key() -> void:
 	_player.hurt.emit("hit")
 	await _frames(2)
 	_check(not _panel.visible and _player.controls_enabled, "a blow ends the talk")
+
+	# Cold and hunger kill with no blow: the talk must end as he drops, not as he wakes.
+	await _talk("wenna")
+	_check(_panel.visible, "she talks again")
+	_sim.apply_hit(_player.actor_id, 1000.0, 0.0)
+	await _frames(2)
+	_check(not _sim.is_alive(_player.actor_id) and not _panel.visible, "dying with no blow ends the talk at once")
+	await _frames(int(_main.DEFEAT_S * 60) + 30)
 	_finished += 1
 
 

@@ -6,11 +6,17 @@ signal struck(target: Node3D, result: String)
 signal hurt(result: String)
 signal swung
 signal dodged
+signal jumped
+## Down again after a jump, or a fall hard enough to hear.
+signal landed
 signal defeated
 
 const WALK_SPEED := 4.0
 const SPRINT_SPEED := 7.0
 const SPRINT_COST_PER_S := 12.0
+## Ground speed builds and sheds at these rates (m/s per second); braking is the quicker.
+const ACCEL := 25.0
+const DECEL := 35.0
 const DODGE_COST := 15.0
 const DODGE_SPEED := 9.0
 const DODGE_TIME := 0.35
@@ -23,6 +29,13 @@ const COYOTE_TIME := 0.1
 const AIR_STEER := 10.0
 const SWING := "player_swing"
 const GUARD_SPEED := 0.45
+## How far the camera sits over the right shoulder, and how close it may come to a wall there.
+const SHOULDER := 1.8
+const EYE_HEIGHT := 2.15
+## The narrower view V swaps back to, to compare the two.
+const NEAR_SHOULDER := 1.1
+const NEAR_EYE_HEIGHT := 1.8
+const SHOULDER_GAP := 0.2
 ## A press this long before the player is free still counts.
 const BUFFER_TIME := 0.25
 ## Swings and guards turn to the nearest foe this close and inside the cone.
@@ -30,10 +43,19 @@ const AIM_RANGE := 3.4
 const AIM_CONE := 0.35
 const LUNGE_SPEED := 3.0
 const HITSTOP := 0.045
+## Height above the feet at which a wall in the way of a blow, or of a look, is checked for.
+const CHEST := 1.2
 const BLOCKED_STUN := 0.55
 ## Any open hit breaks off what the player was doing, so trading blows is a losing deal.
 const FLINCH_STUN := 0.3
 const GRAVITY := 20.0
+## How far a wedged body is moved in one step to free it.
+const WEDGE_PUSH := 0.05
+## A drop that ends slower than this is just a step down: about 0.9 m of fall.
+const HARD_LANDING := 6.0
+## Where two bodies or two terrain triangles meet, the edge ahead can read this much steeper than the floor
+## underfoot, past `floor_max_angle`, and stop the player like a wall.
+const SEAM_SLACK := deg_to_rad(5.0)
 const MOUSE_SENSITIVITY := 0.003
 ## Marks a player's camera, which belongs in a split-screen view and never in the root viewport.
 const CAMERA_MARK := &"player_camera"
@@ -43,6 +65,9 @@ var actor_id := 0
 var controls_enabled := true
 ## Where this player's controls come from.
 var input := PlayerInput.new()
+## Godot on macOS multiplies mouse motion by the screen scale, `screen_relative` included, so
+## without this a Retina screen turns the camera twice as fast.
+var mouse_units_per_point := DisplayServer.screen_get_max_scale() if OS.get_name() == "macOS" else 1.0
 
 var _yaw: Node3D
 var _pitch: Node3D
@@ -69,13 +94,17 @@ var _camera: Camera3D
 var _arm: SpringArm3D
 ## Carries the camera while it lives in a viewport of its own.
 var _mount: RemoteTransform3D
+var _shoulder := SHOULDER
 var _dodge_t := -1.0
+## A dodge stops where it ends; its burst is not left to brake off like a run.
+var _dodge_ended := false
 var _dodge_dir := Vector3.ZERO
 var _dodge_iframes := true
 var _dodge_speed := DODGE_SPEED
 var _stun_t := 0.0
 var _air_t := 0.0
 var _jumping := false
+var _fall_speed := 0.0
 var _jump_buffer_t := 0.0
 
 
@@ -84,9 +113,12 @@ func _ready() -> void:
 	_windup = timing[0]
 	_active_end = _windup + timing[1]
 	_swing_total = _active_end + timing[2]
-	collision_mask = 1 | 2
+	# The world, the foes, and the barriers on layer 3 that only the player's body meets.
+	collision_mask = 1 | 2 | 4
 	# Only the ground carries the player; standing on someone's head must not.
 	platform_floor_layers = 1
+	# Sprinting downhill drops more per frame than the default 0.1 m snap, and would skip off.
+	floor_snap_length = 0.25
 
 	var col := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -112,21 +144,22 @@ func _ready() -> void:
 	_visual.add_child(_sweep)
 
 	_yaw = Node3D.new()
-	_yaw.position.y = 1.8
+	_yaw.position.y = EYE_HEIGHT
 	add_child(_yaw)
 	_pitch = Node3D.new()
 	_pitch.rotation.x = -0.35
 	_yaw.add_child(_pitch)
-	var arm := SpringArm3D.new()
-	arm.spring_length = 4.0
+	_arm = SpringArm3D.new()
+	_arm.spring_length = 4.0
 	# Far enough over the shoulder that the body does not hide who you are fighting.
-	arm.position.x = 1.1
-	arm.add_excluded_object(get_rid())
-	_pitch.add_child(arm)
+	_arm.position.x = _shoulder
+	# Only the world pulls the camera in. Foes live on layer 2 and must not yank the view about.
+	_arm.collision_mask = 1
+	_arm.add_excluded_object(get_rid())
+	_pitch.add_child(_arm)
 	_camera = Camera3D.new()
 	_camera.set_meta(CAMERA_MARK, true)
-	arm.add_child(_camera)
-	_arm = arm
+	_arm.add_child(_camera)
 
 
 func camera() -> Camera3D:
@@ -176,7 +209,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion and captured:
-		_turn_camera(event.relative * MOUSE_SENSITIVITY)
+		_look(event)
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif input.event_pressed(event, "attack"):
@@ -189,6 +222,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		press("dodge")
 	elif input.event_pressed(event, "jump"):
 		_jump_buffer_t = JUMP_BUFFER
+	elif input.event_pressed(event, "camera_swap"):
+		swap_camera()
 	else:
 		input.toggle_sprint(event)
 
@@ -197,6 +232,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _turn_camera(by: Vector2) -> void:
 	_yaw.rotation.y -= by.x
 	_pitch.rotation.x = clampf(_pitch.rotation.x - by.y, -1.2, 0.4)
+
+
+func _look(motion: InputEventMouseMotion) -> void:
+	# Not `relative`, which the window stretch rescales.
+	var moved := motion.screen_relative / mouse_units_per_point
+	_turn_camera(moved * MOUSE_SENSITIVITY)
 
 
 func _wish_dir() -> Vector3:
@@ -272,9 +313,16 @@ func _react(result: String) -> String:
 			_anim.knockdown(1.3)
 	hurt.emit(result)
 	if result.ends_with("+dead"):
-		_anim.act(&"death")
+		fall()
 		defeated.emit()
 	return result
+
+
+## Down for good: no move or input works until `recover`.
+func fall() -> void:
+	_interrupt(0.0)
+	_stun_t = INF
+	_anim.act(&"death")
 
 
 func recover() -> void:
@@ -283,9 +331,11 @@ func recover() -> void:
 	_dodge_t = -1.0
 	_jumping = false
 	_jump_buffer_t = 0.0
+	_dodge_ended = false
 	_buffered = ""
 	_next_swing_t = 0.0
 	_guard_rest = 99.0
+	_fall_speed = 0.0
 	velocity = Vector3.ZERO
 	_anim.reset()
 
@@ -320,6 +370,7 @@ func start_jump() -> bool:
 		return false
 	velocity.y = JUMP_SPEED
 	_jumping = true
+	jumped.emit()
 	return true
 
 
@@ -390,9 +441,12 @@ func _lower_guard() -> void:
 
 func _update_guard(delta: float) -> void:
 	var free := controls_enabled and _stun_t <= 0.0 and _dodge_t < 0.0 and not swinging()
-	if not free or not input.pressed("guard"):
+	var pressed := input.pressed("guard")
+	if not free or not pressed:
 		_lower_guard()
-		_guard_rest += delta
+		# Only letting go rests the guard: one held through a stun must not parry on the way back up.
+		if not pressed:
+			_guard_rest += delta
 		return
 	if not guarding():
 		_end_swing()
@@ -416,17 +470,48 @@ func _process(delta: float) -> void:
 		_turn_camera(turn)
 
 
+## What of the world stands between two places at chest height; empty if the way is clear.
+## No blow, his or the player's, lands through it.
+func wall_between(from: Vector3, to: Vector3) -> Dictionary:
+	var up := Vector3.UP * CHEST
+	# The player is on the world's layer too, and is not a wall.
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from + up, to + up, 1, [get_rid()]))
+
+
+func swap_camera() -> void:
+	var near := _shoulder == SHOULDER
+	_shoulder = NEAR_SHOULDER if near else SHOULDER
+	_yaw.position.y = NEAR_EYE_HEIGHT if near else EYE_HEIGHT
+
+
+## The spring arm only looks behind it, so a wall beside the player needs its own cast, or the arm
+## starts inside the house and the camera ends up on the far side of the wall.
+func _keep_shoulder_clear() -> void:
+	var from := _yaw.global_position
+	var to := from + _yaw.global_basis.x * (_shoulder + SHOULDER_GAP)
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()]))
+	_arm.position.x = _shoulder if hit.is_empty() else maxf(from.distance_to(hit.position) - SHOULDER_GAP, 0.0)
+
+
 func _physics_process(delta: float) -> void:
 	input.settle()
+	_keep_shoulder_clear()
 	if _hitstop_t > 0.0:
 		_hitstop_t -= delta
 		return
-	if is_on_floor():
+	# A jump started outside physics still reads as on the floor for one frame.
+	var landed_now := false
+	if is_on_floor() and not (_jumping and velocity.y > 0.0):
+		landed_now = _jumping
+		if _air_t > 0.0 and (_jumping or _fall_speed > HARD_LANDING):
+			landed.emit()
 		_air_t = 0.0
+		_fall_speed = 0.0
 		_jumping = false
 	else:
 		_air_t += delta
 		velocity.y -= GRAVITY * delta
+		_fall_speed = -velocity.y
 	var dir := _wish_dir()
 	_stun_t = maxf(_stun_t - delta, 0.0)
 	_next_swing_t -= delta
@@ -437,12 +522,15 @@ func _physics_process(delta: float) -> void:
 		_jump_buffer_t = 0.0 if start_jump() else _jump_buffer_t - delta
 	_update_guard(delta)
 
+	var just_dodged := _dodge_ended
+	_dodge_ended = false
 	if _dodge_t >= 0.0:
 		_dodge_t += delta
 		velocity.x = _dodge_dir.x * _dodge_speed
 		velocity.z = _dodge_dir.z * _dodge_speed
 		if _dodge_t >= DODGE_TIME:
 			_dodge_t = -1.0
+			_dodge_ended = true
 	elif _jumping:
 		# A jump keeps its take-off speed; the stick only bends it.
 		if dir.length() > 0.1:
@@ -461,20 +549,71 @@ func _physics_process(delta: float) -> void:
 	else:
 		var speed := WALK_SPEED
 		var moving := dir.length() > 0.1
-		_sprinting = moving and not guarding() and input.pressed("sprint") and sim.spend_stamina(actor_id, SPRINT_COST_PER_S * delta)
+		_sprinting = moving and not guarding() and input.pressed("sprint") and sim.sprint(actor_id, SPRINT_COST_PER_S * delta)
 		if _sprinting:
 			speed = SPRINT_SPEED
 		speed *= sim.modifiers()[0]
 		if guarding():
 			speed *= GUARD_SPEED
-		velocity.x = dir.x * speed
-		velocity.z = dir.z * speed
+		var flat := Vector2(velocity.x, velocity.z)
+		var wish := Vector2(dir.x, dir.z) * speed
+		var rate := ACCEL if wish.length() > flat.length() else DECEL
+		# Nor does a jump slide on where it lands, which would carry him off a small rock.
+		flat = wish if just_dodged or landed_now else flat.move_toward(wish, rate * delta)
+		velocity.x = flat.x
+		velocity.z = flat.y
 		if moving and not guarding():
 			_visual.rotation.y = lerp_angle(_visual.rotation.y, atan2(-dir.x, -dir.z), 12.0 * delta)
 
 	_advance_swing(delta)
-	move_and_slide()
+	var from := global_position
+	var wanted := velocity
+	_move()
+	_unwedge(from, wanted)
+	Terrain.surface(self)
 	_animate()
+
+
+## `move_and_slide`, but not stopped on a walkable slope by an edge that only looks like a wall.
+func _move() -> void:
+	var from := global_position
+	var wanted := velocity
+	move_and_slide()
+	if not (is_on_floor() and is_on_wall()) or get_wall_normal().angle_to(get_floor_normal()) > SEAM_SLACK:
+		return
+	var limit := floor_max_angle
+	var blocked_at := global_position
+	var blocked_velocity := velocity
+	global_position = from
+	velocity = wanted
+	floor_max_angle = limit + SEAM_SLACK
+	move_and_slide()
+	floor_max_angle = limit
+	# Only if that ends on ground that is walkable anyway; a slope past the limit stays unclimbable.
+	if not is_on_floor() or get_floor_angle() > limit:
+		global_position = blocked_at
+		# Standing still for a move brings the floor and wall flags back to the real limit.
+		velocity = Vector3.ZERO
+		move_and_slide()
+		velocity = blocked_velocity
+
+
+## Pressed a few millimetres into a rock and the ground at once, the body has no motion left, not
+## even straight up: every cast starts inside something, and walking and jumping do nothing. A push
+## out along what it touches frees it.
+func _unwedge(from: Vector3, wanted: Vector3) -> void:
+	if wanted.length() < 0.5 or global_position.distance_to(from) > 0.001:
+		return
+	# Against a wall there is still room overhead.
+	var up := KinematicCollision3D.new()
+	if not test_move(global_transform, Vector3.UP * WEDGE_PUSH, up, safe_margin, false, 6) or up.get_travel().length() > 0.001:
+		return
+	var out := Vector3.ZERO
+	for i in up.get_collision_count():
+		out += up.get_normal(i)
+	# Only up or sideways: a ceiling must not push him into the floor.
+	out.y = maxf(out.y, 0.0)
+	global_position += out.normalized() * WEDGE_PUSH
 
 
 func _animate() -> void:
@@ -510,7 +649,8 @@ func _sweep_hits() -> void:
 		if target == null or not target.has_method("on_struck"):
 			continue
 		var key := target.get_instance_id()
-		if _swing_hits.has(key):
+		# Not counted as hit, so the blade can still land if the wall is cleared mid-swing.
+		if _swing_hits.has(key) or not wall_between(global_position, target.global_position).is_empty():
 			continue
 		_swing_hits[key] = true
 		var guarded: bool = target.has_method("guards_against") and target.guards_against(self)

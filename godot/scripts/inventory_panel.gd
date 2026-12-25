@@ -14,6 +14,8 @@ var sim: SimWorld
 var input := PlayerInput.new()
 ## Returns false while something else has the controls.
 var can_open: Callable
+## Runs a throw with whatever it leaves put on the ground.
+var set_down: Callable
 
 var _weight: Label
 var _bar: Bar
@@ -97,7 +99,8 @@ func refresh() -> void:
 
 
 func _section(title: String, from_pack: bool) -> void:
-	_label(_rows, title, 18)
+	var held := sim.container_carry(from_pack)
+	_label(_rows, "%s   %.1f / %.1f kg" % [title, held[0], held[1]], 18)
 	var stacks: Array = sim.stacks(from_pack)
 	if stacks.is_empty():
 		_label(_rows, "empty", 14)
@@ -109,21 +112,21 @@ func _section(title: String, from_pack: bool) -> void:
 		var text := _label(row, "%s x%d   %.1f kg   %s%s" % [item.capitalize(), stack["count"], stack["weight"], stack["category"], "   (%s)" % state if state else ""], 16)
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if stack["usable"]:
-			_button(row, "Use", func(): _use(item))
+			_button(row, "Use", func(): _use(from_pack, item))
 		elif item == "bedroll":
 			_button(row, "Use", func(): bedroll_requested.emit())
 		_button(row, "Drop", func(): _throw(from_pack, item))
 
 
-func _use(item: String) -> void:
-	var result := sim.eat(item)
+func _use(from_pack: bool, item: String) -> void:
+	var result := sim.eat_from(from_pack, item)
 	if result != "":
 		used.emit(item, result)
 	refresh()
 
 
 func _throw(from_pack: bool, item: String) -> void:
-	if sim.drop_item(from_pack, item, 1):
+	if set_down.call(sim.drop_item.bind(from_pack, item, 1)):
 		thrown.emit(item)
 	refresh()
 
