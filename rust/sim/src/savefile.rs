@@ -14,6 +14,10 @@ use crate::save;
 /// `<path>.kept-N`, which is never written over. The backup is then kept that way too, because the
 /// next save replaces it. Nothing is written to `path` if either copy fails.
 ///
+/// A backup is also kept that way before the next save could be the last to replace it: a co-op
+/// (V3) backup behind a solo save, as a build from before co-op leaves when it writes over
+/// `camp.ron`, and any backup with no `path` beside it.
+///
 /// A symlinked save is written where it points, and a read-only one is left alone.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
     let target = follow(path)?;
@@ -22,7 +26,18 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     match fs::read(path) {
-        Ok(old) if is_own(&old) => replace(&beside(path, "bak"), &old)?,
+        Ok(old) if is_own(&old) => {
+            // A co-op backup about to be replaced by a solo save is the last of P2.
+            match fs::read(beside(path, "bak")) {
+                Ok(backup) if backup.starts_with(b"V3(") && !old.starts_with(b"V3(") => {
+                    keep(path, &backup)?;
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+            replace(&beside(path, "bak"), &old)?;
+        }
         Ok(old) => {
             keep(path, &old)?;
             match fs::read(beside(path, "bak")) {
@@ -31,7 +46,11 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
                 Err(e) => return Err(e),
             }
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match fs::read(beside(path, "bak")) {
+            Ok(backup) => keep(path, &backup)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        },
         Err(e) => return Err(e),
     }
     replace(&target, text.as_bytes())
@@ -204,6 +223,79 @@ mod tests {
             assert!(write(&path, &text(10.0)).is_err(), "{name}");
             assert_eq!(dir.read("camp.ron"), b"V9(())");
             fs::remove_dir(&tmp).unwrap();
+        }
+    }
+
+    /// A build from before #50 writes over `camp.ron` and leaves `.bak` as the only co-op copy.
+    #[test]
+    fn a_co_op_backup_is_not_traded_for_a_solo_save() {
+        let coop = include_str!("../fixtures/saves/coop-v3.ron");
+        let dir = Dir::new("coop-backup");
+        let path = dir.0.join("camp.ron");
+        fs::write(beside(&path, "bak"), coop).unwrap();
+        fs::write(&path, text(10.0)).unwrap();
+        write(&path, &text(20.0)).unwrap();
+        let kept = dir.files().iter().any(|f| dir.read(f) == coop.as_bytes());
+        assert!(kept, "{:?}", dir.files());
+    }
+
+    #[test]
+    fn a_backup_without_a_save_outlives_two_saves() {
+        let dir = Dir::new("orphan-backup");
+        let path = dir.0.join("camp.ron");
+        fs::write(beside(&path, "bak"), text(10.0)).unwrap();
+        write(&path, &text(20.0)).unwrap();
+        write(&path, &text(30.0)).unwrap();
+        let old = text(10.0).into_bytes();
+        let kept = dir.files().iter().any(|f| dir.read(f) == old);
+        assert!(kept, "{:?}", dir.files());
+    }
+
+    /// Neither gap may add a copy per save, or a second one for the same file.
+    #[test]
+    fn repeating_either_gap_keeps_one_copy() {
+        let coop = include_str!("../fixtures/saves/coop-v3.ron");
+        let dir = Dir::new("bounded");
+        let path = dir.0.join("camp.ron");
+        for round in 0..3 {
+            fs::write(beside(&path, "bak"), coop).unwrap();
+            fs::write(&path, text(10.0)).unwrap();
+            for n in 0..20 {
+                write(&path, &text(20.0 + n as f32)).unwrap();
+            }
+            fs::write(beside(&path, "bak"), coop).unwrap();
+            fs::remove_file(&path).unwrap();
+            for n in 0..20 {
+                write(&path, &text(20.0 + n as f32)).unwrap();
+            }
+            assert_eq!(
+                dir.files(),
+                ["camp.ron", "camp.ron.bak", "camp.ron.kept-1"],
+                "round {round}"
+            );
+        }
+    }
+
+    /// A backup that cannot be read may be the co-op one, so it is not renamed over.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_backup_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let coop = include_str!("../fixtures/saves/coop-v3.ron");
+        let dir = Dir::new("unreadable-backup");
+        let path = dir.0.join("camp.ron");
+        let bak = beside(&path, "bak");
+        fs::write(&bak, coop).unwrap();
+        fs::write(&path, text(10.0)).unwrap();
+        fs::set_permissions(&bak, fs::Permissions::from_mode(0o0)).unwrap();
+        // Root reads it anyway, and then keeps it like any other.
+        let readable = fs::read(&bak).is_ok();
+        let saved = write(&path, &text(20.0));
+        assert_eq!(saved.is_ok(), readable, "{saved:?}");
+        if !readable {
+            assert_eq!(dir.read("camp.ron"), text(10.0).as_bytes());
+            fs::set_permissions(&bak, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(dir.read("camp.ron.bak"), coop.as_bytes());
         }
     }
 
