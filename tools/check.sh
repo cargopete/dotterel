@@ -107,6 +107,8 @@ run coop_split
 run coop_join
 run coop_ui_focus
 run coop_solo_fixes
+# Found by the co-op soak: two identical pads back after both dropped are claimed, not guessed.
+run soak_coop/test_pads_swap_after_both_drop
 run ui
 run world_contract
 # Quest dead ends, one game per file so that one cannot leave state for the next.

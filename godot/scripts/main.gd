@@ -1118,7 +1118,9 @@ func _name_tag(node: Node3D) -> void:
 
 func _show_name_tags() -> void:
 	for node in pickups:
-		(node.get_node("Tag") as Label3D).visible = player.controls_enabled and node.global_position.distance_to(player.global_position) <= TAG_RANGE
+		# Close to either player who is free to take it.
+		(node.get_node("Tag") as Label3D).visible = players.any(func(p: Player): return p.controls_enabled \
+				and node.global_position.distance_to(p.global_position) <= TAG_RANGE)
 
 
 func _item_mesh(item: String) -> MeshInstance3D:
