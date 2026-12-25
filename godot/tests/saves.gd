@@ -71,6 +71,7 @@ func _run() -> void:
 	await _tap(KEY_F9)
 	var said: String = _main.hud._message.text
 	_check(said.contains("cannot be read"), "an unreadable save is not called missing (%s)" % said)
+	_check(said.contains("camp.ron.bak"), "and the backup is named")
 	await _tap(KEY_F5)
 	await _tap(KEY_F5)
 	await _tap(KEY_F5)

@@ -11,7 +11,8 @@ use crate::save;
 ///
 /// The file replaced is kept as `<path>.bak` if this build would write it back unchanged. Anything
 /// else (cut off, another version, fields this build would drop) is first kept as
-/// `<path>.kept-N`, which is never written over. Nothing is written if that copy fails.
+/// `<path>.kept-N`, which is never written over. The backup is then kept that way too, because the
+/// next save replaces it. Nothing is written to `path` if either copy fails.
 ///
 /// A symlinked save is written where it points, and a read-only one is left alone.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
@@ -22,7 +23,14 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
     }
     match fs::read(path) {
         Ok(old) if is_own(&old) => replace(&beside(path, "bak"), &old)?,
-        Ok(old) => keep(path, &old)?,
+        Ok(old) => {
+            keep(path, &old)?;
+            match fs::read(beside(path, "bak")) {
+                Ok(backup) => keep(path, &backup)?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
@@ -159,13 +167,29 @@ mod tests {
         }
         // The good backup is not traded for a file that does not load.
         assert_eq!(dir.read("camp.ron.bak"), text(10.0).as_bytes());
-        for (i, other) in others.iter().enumerate() {
-            assert_eq!(dir.read(&format!("camp.ron.kept-{}", i + 1)), *other);
+        assert_eq!(dir.read("camp.ron.kept-2"), text(10.0).as_bytes());
+        for (other, n) in others.iter().zip([1, 3, 4, 5]) {
+            assert_eq!(dir.read(&format!("camp.ron.kept-{n}")), *other);
         }
         // The same file again needs no second copy.
         fs::write(&path, cut).unwrap();
         write(&path, &text(50.0)).unwrap();
-        assert_eq!(dir.files().len(), 6, "{:?}", dir.files());
+        assert_eq!(dir.files().len(), 7, "{:?}", dir.files());
+    }
+
+    #[test]
+    fn saving_twice_after_a_cut_off_file_keeps_the_backup() {
+        let dir = Dir::new("twice");
+        let path = dir.0.join("camp.ron");
+        write(&path, &text(10.0)).unwrap();
+        write(&path, &text(20.0)).unwrap();
+        let cut = &text(30.0).into_bytes()[..40];
+        fs::write(&path, cut).unwrap();
+        write(&path, &text(40.0)).unwrap();
+        write(&path, &text(50.0)).unwrap();
+        assert_eq!(dir.read("camp.ron.kept-1"), cut);
+        assert_eq!(dir.read("camp.ron.kept-2"), text(10.0).as_bytes());
+        assert_eq!(dir.read("camp.ron.bak"), text(40.0).as_bytes());
     }
 
     #[test]
