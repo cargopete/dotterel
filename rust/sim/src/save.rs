@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::character::{PlayerCharacter, PlayerLook};
 use crate::clock::WorldClock;
+use crate::downed::Downed;
 use crate::food::Effect;
 use crate::inventory::{Inventory, LootBag};
 use crate::needs::Needs;
@@ -59,6 +60,9 @@ struct PlayerCharacterSave {
     effects: BTreeMap<Effect, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bedroll: Option<[f32; 3]>,
+    /// Seconds of bleed-out left to a downed player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    downed: Option<f32>,
 }
 
 impl From<&PlayerCharacter> for PlayerCharacterSave {
@@ -73,6 +77,7 @@ impl From<&PlayerCharacter> for PlayerCharacterSave {
             warmth: c.warmth,
             effects: c.effects.clone(),
             bedroll: c.bedroll,
+            downed: c.downed.map(|d| d.left),
         }
     }
 }
@@ -87,6 +92,7 @@ impl PlayerCharacterSave {
             warmth: self.warmth,
             effects: self.effects,
             bedroll: self.bedroll,
+            downed: self.downed.map(Downed::new),
             joined,
             ..PlayerCharacter::new(self.actor, self.look, &self.name)
         }

@@ -369,10 +369,14 @@ func _check_defeat() -> void:
 	p2.receive_hit(10000.0, 0.0)
 	await _frames(30)
 	_check(not _sim.is_alive(p2.actor_id), "P2 watches themselves fall first")
+	# Down beside a standing P1; nobody comes, and the time runs out.
+	_sim.bleed(60.0)
 	await _frames(FALL_FRAMES)
 	_check(_sim.is_alive(p2.actor_id) and _sim.hour_of_day() - hour < 0.5, "P2 comes to, with no hours lost while P1 stands")
 	_check(_main.coop.message_text().begins_with("You come to. "), "and is told so: %s" % _main.coop.message_text())
 	_main.player.receive_hit(10000.0, 0.0)
+	await _frames(2)
+	_sim.bleed(60.0)
 	await _frames(FALL_FRAMES)
 	_check(_sim.is_alive(_main.player.actor_id) and _main.hud._message.text.begins_with("You come to. "), "the same for P1: %s" % _main.hud._message.text)
 	await _check_waking_onto_partner()
@@ -396,6 +400,8 @@ func _check_waking_onto_partner() -> void:
 		await _frames(10)
 		_check(there.global_position.y < 0.3, "%s waits by the fire" % there.name)
 		fallen.receive_hit(10000.0, 0.0)
+		await _frames(2)
+		_sim.bleed(60.0)
 		await _frames(FALL_FRAMES + 30)
 		_check(fallen.global_position.y < 0.3 and there.global_position.y < 0.3, "%s wakes where %s stands, both on the ground: %.2f %.2f" % [fallen.name, there.name, fallen.global_position.y, there.global_position.y])
 		there.global_position = OPEN
@@ -532,12 +538,16 @@ func _check_defeat_beside_bandits() -> void:
 	roamer._choose_target(0.0)
 	_check(not _main.coop.targets().has(p2) and roamer.target == p1, "a downed P2 is left alone at once")
 	# Back on their feet, the bandits sent home by nobody since P1 stood.
+	await _frames(2)
+	_sim.bleed(60.0)
 	await _frames(FALL_FRAMES)
 	# Held still while the fall plays out: only being sent home could move him now.
 	roamer.process_mode = Node.PROCESS_MODE_DISABLED
 	for fallen: Player in [p1, p2]:
 		var at := roamer.global_position
 		fallen.receive_hit(10000.0, 0.0)
+		await _frames(2)
+		_sim.bleed(60.0)
 		await _frames(FALL_FRAMES)
 		_check(is_instance_valid(ambusher) and _flat(at, roamer.global_position) < 0.1, "%s falls beside a partner who stands, and the bandits stay" % fallen.name)
 	_sim.apply_hit(p1.actor_id, 10000.0, 0.0)

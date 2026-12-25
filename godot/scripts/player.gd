@@ -60,6 +60,8 @@ const MOUSE_SENSITIVITY := 0.003
 ## Marks a player's camera, which belongs in a split-screen view and never in the root viewport.
 const CAMERA_MARK := &"player_camera"
 
+## Over the river as of the last step, so that only crossing over counts for a quest.
+var on_far_bank := false
 var sim: SimWorld
 var actor_id := 0
 var controls_enabled := true

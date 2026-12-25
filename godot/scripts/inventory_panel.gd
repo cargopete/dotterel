@@ -9,6 +9,7 @@ signal used(item: String, result: String)
 signal thrown(item: String)
 signal pack_drop_requested
 signal bedroll_requested
+signal give_requested(from_pack: bool, item: String, count: int)
 
 var sim: SimWorld
 ## Whose pockets and pack these are.
@@ -18,6 +19,8 @@ var screen: SplitScreen
 var focus: PadFocus
 ## Returns false while something else has the controls.
 var can_open: Callable
+## Returns the partner there is to give to, or null.
+var partner: Callable
 ## Runs a throw with whatever it leaves put on the ground.
 var set_down: Callable
 
@@ -25,6 +28,8 @@ var _weight: Label
 var _bar: Bar
 var _rows: VBoxContainer
 var _pack_button: Button
+## What came of the last Give: the HUD's message is half under this panel.
+var _note: Label
 
 
 func _ready() -> void:
@@ -53,6 +58,10 @@ func _ready() -> void:
 	if input.slot != 0:
 		scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(scroll)
+	_note = _label(box, "", 16)
+	_note.custom_minimum_size.x = 520
+	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_note.hide()
 	_rows = VBoxContainer.new()
 	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_rows)
@@ -85,8 +94,14 @@ func _process(delta: float) -> void:
 		focus.tick(delta)
 
 
+func note(text: String) -> void:
+	_note.text = text
+	_note.visible = text != ""
+
+
 func open() -> void:
 	show()
+	note("")
 	refresh()
 	focus.reset()
 	opened.emit()
@@ -122,6 +137,7 @@ func _section(title: String, from_pack: bool) -> void:
 	var stacks: Array = sim.stacks_for(player.actor_id, from_pack)
 	if stacks.is_empty():
 		_label(_rows, "empty", 14)
+	var give := partner.is_valid() and partner.call() != null
 	for stack: Dictionary in stacks:
 		var item: String = stack["name"]
 		var row := HBoxContainer.new()
@@ -133,6 +149,9 @@ func _section(title: String, from_pack: bool) -> void:
 			_button(row, "Use", func(): _use(from_pack, item))
 		elif item == "bedroll":
 			_button(row, "Use", func(): bedroll_requested.emit())
+		if give:
+			var count: int = stack["count"]
+			_button(row, "Give", func(): give_requested.emit(from_pack, item, count))
 		_button(row, "Drop", func(): _throw(from_pack, item))
 
 

@@ -94,6 +94,8 @@ func _run() -> void:
 	await _frames(10)
 	_check(not _main.sim.is_alive(p2.actor_id), "P2 dies without a blow")
 	_check(not _main.coop.inventory_panel.visible, "and their backpack is shut, so nothing can be used or thrown from it")
+	# Down beside a standing P1; nobody comes, and the time runs out.
+	_main.sim.bleed(60.0)
 	await _frames(150)
 	_check(_main.sim.is_alive(p2.actor_id) and p2.controls_enabled, "they wake with the controls")
 	p2.global_position = APART

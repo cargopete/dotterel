@@ -92,9 +92,9 @@ static func _holds(sim: SimWorld, conditions: Array) -> bool:
 	return true
 
 
-## In the pockets or the pack being worn; one left lying, or still owed, is not carried.
+## In either player's pockets or worn pack; one left lying, or still owed, is not carried.
 static func _carries(sim: SimWorld, item: String) -> bool:
-	return (sim.stacks(false) + sim.stacks(true)).any(func(s): return s["name"] == item)
+	return sim.carried(item) > 0
 
 
 ## The first entry whose conditions hold, so list the most specific first.
@@ -113,15 +113,16 @@ func choices(sim: SimWorld, node: String) -> Array:
 	return _nodes[node]["choices"].filter(func(c): return _holds(sim, c.get("when", [])))
 
 
-## Does what `choice` says and returns the node it leads to, "" to end the talk.
-func choose(sim: SimWorld, choice: Dictionary) -> String:
+## Does what `choice` says and returns the node it leads to, "" to end the talk. `actor` is who
+## picked it; 0 stands for the first player.
+func choose(sim: SimWorld, choice: Dictionary, actor := 0) -> String:
 	# The reply may have stopped being true since it was put on screen.
 	if not _holds(sim, choice.get("when", [])):
 		return ""
 	for action: Dictionary in choice.get("do", []):
 		if action.has("set_flag"):
-			sim.report_event("flag", action["set_flag"], 1)
-		elif sim.start_quest(action["start_quest"]):
+			sim.report_event_for(actor, "flag", action["set_flag"], 1)
+		elif sim.start_quest_for(actor, action["start_quest"]):
 			# The conversation that started it counts as talking to this villager.
-			sim.report_event("talk", id, 1)
+			sim.report_event_for(actor, "talk", id, 1)
 	return choice.get("to", "")

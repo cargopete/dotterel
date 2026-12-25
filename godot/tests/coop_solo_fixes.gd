@@ -178,6 +178,8 @@ func _check_fallen() -> void:
 	_check(not _sim.is_alive(p2.actor_id) and _sim.stacks_for(p2.actor_id, false) == kit, "a fallen P2 eats nothing")
 	_check(_main.prompt(p2) == "", "and is offered nothing")
 	_check(_sim.is_alive(_main.player.actor_id) and _main.player.controls_enabled, "while P1 carries on")
+	# Nobody comes to get them up, and the time runs out.
+	_sim.bleed(60.0)
 	await _frames(100)
 	var fire: Vector3 = _sim.fires()[0]
 	var from: float = _flat(p2.global_position, fire)

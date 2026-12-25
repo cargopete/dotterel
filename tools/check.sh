@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cargo tests, the gdext build, then the headless Godot smoke, quest, dialogue, journal, fight, steering,
 # movement, day/night, loot, cooking, per-player input, co-op state, state, ambusher, inn, desktop,
-# save-file, split-screen, drop-in, per-player UI, interface, world contract and quest dead-end tests.
+# save-file, split-screen, drop-in, per-player UI, downed and revive, give and shared rest, co-op seams, interface, world contract and quest dead-end tests.
 # `check.sh --scan-log FILE` only checks a saved Godot log for errors; gate.sh uses it too.
 set -euo pipefail
 
@@ -107,6 +107,10 @@ run coop_split
 run coop_join
 run coop_ui_focus
 run coop_solo_fixes
+run coop_quests
+run coop_downed
+run coop_share
+run coop_seams
 # Found by the co-op soak: two identical pads back after both dropped are claimed, not guessed.
 run soak_coop/test_pads_swap_after_both_drop
 run ui

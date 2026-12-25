@@ -452,6 +452,27 @@ impl Inventory {
             .map_or(0.0, |p| p.contents.weight() / pack(p.id).capacity)
     }
 
+    /// Removes every quest item, from the pouch and from the pack wherever it lies.
+    pub(crate) fn surrender_quest_items(&mut self) -> Vec<(ItemId, u32)> {
+        let mut out = Vec::new();
+        let pack = self.pack.as_mut().map(|p| &mut p.contents);
+        for container in [Some(&mut self.pouch), pack].into_iter().flatten() {
+            let quest: Vec<(ItemId, u32)> = container
+                .stacks()
+                .into_iter()
+                .filter(|(id, _)| item(*id).category == Category::Quest)
+                .collect();
+            for (id, _) in quest {
+                let n = container.count(id);
+                if n > 0 {
+                    container.take(id, n);
+                    out.push((id, n));
+                }
+            }
+        }
+        out
+    }
+
     /// Empties the pouch of everything but quest items and a bedroll: there is no other to be had.
     pub fn rob_pouch(&mut self) {
         let kept = |id: &ItemId| *id == ItemId::Bedroll || item(*id).category == Category::Quest;

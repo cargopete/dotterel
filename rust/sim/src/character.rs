@@ -6,8 +6,9 @@ use std::ops::{Deref, DerefMut};
 
 use serde::{Deserialize, Serialize};
 
+use crate::downed::Downed;
 use crate::food::Effect;
-use crate::inventory::Inventory;
+use crate::inventory::{Inventory, ItemId};
 use crate::needs::Needs;
 use crate::rest::Shelter;
 use crate::temperature::WARMTH_MAX;
@@ -34,6 +35,10 @@ pub struct PlayerCharacter {
     pub name: String,
     /// Whether the world acts on this character (hunger, cold, rest).
     pub joined: bool,
+    /// Set from the moment they are knocked down until they are revived or defeated.
+    pub downed: Option<Downed>,
+    /// Gone with a lost controller and expected back. Not saved.
+    pub(crate) away: bool,
     /// Only set while a sleeping hour passes.
     pub(crate) lying_in: Option<Shelter>,
 }
@@ -51,6 +56,8 @@ impl PlayerCharacter {
             look,
             name: name.into(),
             joined: true,
+            downed: None,
+            away: false,
             lying_in: None,
         }
     }
@@ -78,6 +85,7 @@ impl Sim {
     pub fn add_player(&mut self, name: &str) -> ActorId {
         if let Some(c) = self.players.iter_mut().skip(1).find(|c| !c.joined) {
             c.joined = true;
+            c.away = false;
             return c.actor;
         }
         let actor = self.insert_actor(ActorKind::Player);
@@ -89,6 +97,9 @@ impl Sim {
     /// Takes a partner out of play. Their character stays in the sim and in saves until
     /// `add_player` brings them back. P1 cannot leave.
     pub fn remove_player(&mut self, actor: ActorId) -> bool {
+        if let Some(c) = self.character_mut(actor) {
+            c.away = false;
+        }
         match self.index_of(actor) {
             Some(i) if i > 0 && self.players[i].joined => {
                 self.players[i].joined = false;
@@ -96,6 +107,16 @@ impl Sim {
             }
             _ => false,
         }
+    }
+
+    /// As `remove_player`, for a partner who is expected back: a downed player's bleed-out
+    /// holds for them.
+    pub fn lose_player(&mut self, actor: ActorId) -> bool {
+        let out = self.remove_player(actor);
+        if out && let Some(c) = self.character_mut(actor) {
+            c.away = true;
+        }
+        out
     }
 
     /// The partner `add_player` would bring back, if any.
@@ -127,6 +148,25 @@ impl Sim {
             .enumerate()
             .filter(|(_, c)| c.joined && self.actor(c.actor).is_none_or(|a| a.vitals.alive()))
             .map(|(i, _)| i)
+    }
+
+    /// How many of an item those in the game carry between them. Quests ask the party, not one
+    /// player; a partner who is away has nothing to offer.
+    pub fn carried(&self, id: ItemId) -> u32 {
+        self.players
+            .iter()
+            .filter(|c| c.joined)
+            .map(|c| c.inventory.count(id))
+            .sum()
+    }
+
+    /// The indices of those in the game, `first` ahead of the rest if that is one of them.
+    pub(crate) fn party_from(&self, first: ActorId) -> Vec<usize> {
+        let mut out: Vec<usize> = (0..self.players.len())
+            .filter(|i| self.players[*i].joined)
+            .collect();
+        out.sort_by_key(|i| self.players[*i].actor != first);
+        out
     }
 
     /// The origin if the actor does not exist.
