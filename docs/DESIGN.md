@@ -1,6 +1,22 @@
 # Design
 
-Principles and an index. The detail lives in the linked files.
+North star, principles and an index. The detail lives in the linked files.
+
+## Design north star
+
+The four pillars, dated 2026-12-24, are the core design north star. They guide every design call
+and Stage 4 onwards:
+
+- **Outward**: grounded survival and preparation (warmth, backpack, camping, cooking, earning every
+  expedition).
+- **WoW: WotLK**: unforgettable zone atmosphere, tactile combat feel, satisfying progression and
+  loot, memorable quest hubs and landmarks.
+- **It Takes Two**: playful, varied mechanics and set-piece surprises so every area introduces a
+  fresh delight instead of repetitive fetch loops.
+- **The Witcher 3**: grounded, human, morally interesting quests and characters where even a small
+  Hollin Bridge contract feels consequential.
+
+When a note or an issue does not settle a design question, decide toward these pillars.
 
 ## Architecture
 
@@ -22,7 +38,7 @@ iterate on unattended: scenes are text, builds are quick, headless tests run on 
 ## Testing
 
 - Scripted headless tests in `godot/tests/`; a fixed frame rate makes timed ones repeatable.
-- Fight numbers are checked by scripted policies (`tests/fight.gd`, see the README).
+- Fight numbers are checked by scripted policies (`godot/tests/fight.gd`, see the README).
 - Looks are checked by looking at rendered stills, not only by a passing test.
 
 ## Index

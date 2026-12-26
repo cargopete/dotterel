@@ -47,18 +47,44 @@ beyond what the prototype already has.
 Sleep is better by a fire and worse in the cold; a bedroll keeps some of the cold out, and the inn
 bed in Hollin Bridge keeps out all of it and is safe from ambush.
 
-## Stage 3: quests and villagers
+## Stage 3: quests and villagers (done)
 
-- A Witcher-style JSON quest engine in `rust/sim`
-- Rigged NPCs with dialogue in Hollin Bridge
-- A quest log and the first quest chain
+- A Witcher-style JSON quest engine in `rust/sim` (#22)
+- Rigged villagers and branching dialogue in Hollin Bridge (#23)
+- A quest journal and active objective tracker (#24)
+- The first Hollin Bridge quest chain, the Reeve's Tally, with branching outcomes and a Stage 3
+  playthrough gate (#25)
 
-## Stage 4: combat and exploration
+## Co-op: split-screen couch play
 
-- Equipable gear
-- A second enemy type
-- A nearby ruin or camp
+Two players on two DualSense pads, on one screen.
+
+Done on `main`:
+
+- Per-player input, DualSense bindings and glyphs (#41)
+- Split-screen viewport rig (#42)
+- Per-player character state in `rust/sim` and `rust/gd_bridge` (#43)
+- Save V3 with a P2 character slot (#44)
+- P2 character, drop-in and drop-out (#45)
+- Split-safe HUD and panels, zero mouse (#46)
+- Co-op rules: shared dialogue view, shared rest, downed and revive, give item (#47)
+
+Still open:
+
+- Co-op soak, gate and couch packaging (#48)
+- Mac couch acceptance (#49)
+- Character customisation for P1 and P2 (#51)
+
+## Stage 4: combat, loot and exploration (issues #34 to #37)
+
+Built to the four pillars in [DESIGN.md](DESIGN.md): Outward preparation, WoW: WotLK atmosphere
+and combat feel, It Takes Two set-pieces, and The Witcher 3 consequential choices. Open:
+
+- Equipable gear, tactile combat feel and meaningful loot (#34)
+- A second enemy archetype with telegraphed tactics (#35)
+- A nearby ruin or camp landmark with zone atmosphere and a set-piece mechanic (#36)
+- A consequential Hollin Bridge contract and a Stage 4 expedition gate (#37)
 
 ## Later
 
-More regions and enemies.
+More regions and enemies, still toward the design north star in [DESIGN.md](DESIGN.md).
