@@ -1,6 +1,7 @@
 extends SceneTree
 ## Scripted stills of the minimap and the full map, solo and split.
-##   godot --path godot --resolution 1600x900 -s res://tests/map_stills.gd -- /abs/out/dir
+##   godot --path godot --resolution 1280x720 -s res://tests/map_stills.gd -- /abs/out/dir
+## Still names carry the window size.
 
 var _main: Node3D
 var _stills := ""
@@ -49,8 +50,9 @@ func _still(name: String) -> void:
 	for i in 4:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	var path := _stills.path_join(name + ".png")
-	root.get_texture().get_image().save_png(path)
+	var shot := root.get_texture().get_image()
+	var path := _stills.path_join("%s_%dx%d.png" % [name, shot.get_width(), shot.get_height()])
+	shot.save_png(path)
 	print("saved ", path)
 	RenderingServer.render_loop_enabled = false
 
@@ -82,6 +84,11 @@ func _run() -> void:
 		_main.coop.second._visual.rotation.y = 0.0
 	await _wait(12)
 	await _still("minimap_split")
+	_main.talk_to(_main.villagers[0])
+	await _wait(8)
+	await _still("talk_split")
+	_main.dialogue_panel.close()
+	await _wait(4)
 	if _main.coop.map_panel:
 		_main.coop.map_panel.open()
 		await _wait(8)

@@ -1,11 +1,11 @@
 extends SceneTree
 ## The HUD minimap and the full map: drawn from the game's own terrain and layout, pins with
 ## facing, named landmarks, the tracked quest marker, open and close by key and pad, and no
-## overlap with the rest of the HUD solo and split at 1080p and 4K.
+## overlap with the rest of the HUD solo and split at 1280x720, 1440x900 and 4K.
 ##   godot --headless --fixed-fps 60 -s res://tests/map.gd
 
 const SECTIONS := 6
-const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(3840, 2160)]
+const SIZES: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1440, 900), Vector2i(3840, 2160)]
 const SAVE := "user://map_test.ron"
 
 var _failures := 0
@@ -145,6 +145,33 @@ func _no_overlap(map_rect: Rect2, others: Dictionary, where: String) -> void:
 				"%s: minimap clear of the %s (%s vs %s)" % [where, label, map_rect, rect])
 
 
+## The open full map stays on its own screen or half and covers none of that HUD's words.
+func _check_full_map_fits(panel: MapPanel, hud: Hud, half: int, where: String) -> void:
+	var was := root.size
+	var stand_in := hud.prompt
+	hud.prompt = _main.prompt.bind(_p1 if hud == _hud0 else _p2)
+	for size: Vector2i in SIZES:
+		root.size = size
+		await _frames(8)
+		var split: SplitScreen = _main.split_screen
+		var area: Rect2 = split.view(half).get_global_rect() if split.view(1).visible \
+				else Rect2(Vector2.ZERO, root.get_visible_rect().size)
+		var rect := panel.rect()
+		_check(panel.visible and area.encloses(rect),
+				"%s %dp: the full map fits (%s in %s)" % [where, size.y, rect, area])
+		var words := _hud_rects(hud, false)
+		for label: String in words:
+			var other: Control = {"vitals": hud._vitals, "sky": hud._sky, "key help": hud._help,
+					"message": hud._message, "prompt": hud._prompt, "target": hud._target_box}[label]
+			if not other.is_visible_in_tree() or other.modulate.a == 0.0 or (other is Label and (other as Label).text.is_empty()):
+				continue
+			_check(not rect.intersects(words[label]),
+					"%s %dp: the full map covers no %s (%s vs %s)" % [where, size.y, label, rect, words[label]])
+	hud.prompt = stand_in
+	root.size = was
+	await _frames(6)
+
+
 func _show_hud_text() -> void:
 	_hud0.flash("A message.")
 	_hud0.prompt = func(): return "E Talk to the reeve"
@@ -272,6 +299,11 @@ func _check_solo_open_close() -> void:
 	_check(panel.visible, "Create/Select opens the full map")
 	await _tap(0, JOY_BUTTON_B)
 	_check(not panel.visible, "Circle closes the full map")
+	# Pad only: Create opens, and Cross presses the focused Close.
+	await _tap(0, JOY_BUTTON_BACK)
+	await _tap(0, JOY_BUTTON_A)
+	await _frames(3)
+	_check(not panel.visible and _p1.controls_enabled, "Cross on the Close button shuts the map")
 	# A blow shuts the map like the other panels.
 	await _tap(0, JOY_BUTTON_BACK)
 	_check(panel.visible, "the map reopens on Create/Select")
@@ -318,6 +350,10 @@ func _check_solo_overlap() -> void:
 		await _frames(4)
 	root.size = SIZES[0]
 	await _frames(4)
+	_hud0.prompt = _main.prompt.bind(_p1)
+	await _tap(0, JOY_BUTTON_BACK)
+	await _check_full_map_fits(_main.map_panel, _hud0, 0, "solo")
+	await _tap(0, JOY_BUTTON_B)
 	_hud0.prompt = _main.prompt.bind(_p1)
 	_finished += 1
 
@@ -379,6 +415,7 @@ func _check_split_pins_and_open() -> void:
 	_check(map2.canvas().pin_map_position(1).distance_to(map2.canvas().world_to_map(
 			Vector2(_p2.global_position.x, _p2.global_position.z))) < 0.01,
 			"P2's full map pin matches P2's world position")
+	await _check_full_map_fits(map2, _hud1, 1, "split P2")
 	await _tap(1, JOY_BUTTON_B)
 	await _frames(3)
 	_check(not map2.visible and _p2.controls_enabled, "P2's Circle closes the map")
@@ -389,6 +426,7 @@ func _check_split_pins_and_open() -> void:
 	var r1: Rect2 = map1.rect()
 	_check(half1.encloses(r1), "P1's full map stays in P1's half")
 	_check(not r1.intersects(half2), "P1's full map does not cross into P2's half")
+	await _check_full_map_fits(map1, _hud0, 0, "split P1")
 	_p1.hurt.emit("hit")
 	await _frames(3)
 	_check(not map1.visible and _p1.controls_enabled, "a blow on P1 shuts P1's full map")

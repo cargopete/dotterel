@@ -253,6 +253,11 @@ func _show_help() -> void:
 	_help.modulate.a = 0.0 if _hushed or covered else 1.0
 
 
+## Where the vitals and the clock block sit, in this HUD's layout units.
+func top_blocks() -> Array[Rect2]:
+	return [_vitals.get_rect(), _sky.get_rect()]
+
+
 func flash(text: String) -> void:
 	_message.text = text
 	_message_t = 5.0

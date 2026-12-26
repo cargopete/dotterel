@@ -271,6 +271,7 @@ func make_map(who: Player, own: Hud) -> MapPanel:
 	panel.players = func(): return players
 	panel.model_provider = _map_model
 	panel.marker_provider = func(): return quest_markers(who)
+	panel.clear_of = own.top_blocks
 	panel.opened.connect(_take_controls.bind(who))
 	panel.opened.connect(func(): own.hush(true))
 	panel.opened.connect(func(): own.map.visible = false)

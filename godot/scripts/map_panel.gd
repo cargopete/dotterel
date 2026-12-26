@@ -18,6 +18,8 @@ var players: Callable
 var model_provider: Callable
 ## Returns the tracked quest markers for this player.
 var marker_provider: Callable
+## Returns the rects of this player's top HUD blocks, in the same layout units as the panel.
+var clear_of: Callable
 
 var _map: GameMap
 var _legend: Label
@@ -91,6 +93,7 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	refresh()
+	_clear_blocks()
 	focus.tick(delta)
 
 
@@ -99,6 +102,7 @@ func open() -> void:
 	refresh()
 	focus.reset()
 	opened.emit()
+	_clear_blocks()
 
 
 func close() -> void:
@@ -106,6 +110,18 @@ func close() -> void:
 		return
 	hide()
 	closed.emit()
+
+
+## Centred, unless that would cover the vitals or the clock (a side by side half is narrow):
+## then it sits below them.
+func _clear_blocks() -> void:
+	var area: Vector2 = (_panel.get_parent() as Control).size
+	var at := (area - _panel.size) * 0.5
+	if clear_of.is_valid():
+		for block: Rect2 in clear_of.call():
+			if block.intersects(Rect2(at, _panel.size)):
+				at.y = minf(block.end.y + 12.0, area.y - _panel.size.y - 8.0)
+	_panel.position = at
 
 
 ## The map canvas, for tests and stills.
