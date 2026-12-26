@@ -3,11 +3,16 @@ extends CanvasLayer
 
 const HELP := """WASD move   Shift sprint   Space jump   Q or Alt dodge
 LMB or F swing   RMB or K guard; raise it when he lights up to parry
-E talk, pick up, loot, cook   I or Tab inventory   J journal   G pack down or up
+E talk, pick up, loot, cook   I or Tab inventory   J journal   N map   G pack down or up
 1 eat   2 drink   C fire   R rest   E at a bed or bedroll to sleep
 P or F5 save   L or F9 load   H or F1 hide this
 M mute   V camera   Esc release mouse   X quit"""
 const TARGET_RANGE := 16.0
+## The bottom-right minimap, in the half's own layout units.
+const MINIMAP_SIZE := 200.0
+const MINIMAP_MARGIN := 16.0
+## Width taken from the foot and prompt at the bottom so nothing runs under the map.
+const MAP_RESERVE := MINIMAP_SIZE + MINIMAP_MARGIN + 8.0
 const EFFECT_COLOURS := {
 	"Warmed": Color(0.75, 0.36, 0.1),
 	"Invigorated": Color(0.2, 0.5, 0.25),
@@ -37,6 +42,11 @@ var mirror: DialogueMirror
 var arrow: PartnerArrow
 ## Returns what to ask of a player yet to join, or "". Unset unless it is wanted.
 var join_hint: Callable
+## The bottom-right minimap and what it is drawn from.
+var map: GameMap
+var map_model := {}
+## Returns the tracked quest markers for this player.
+var markers: Callable
 
 var _prompt: Label
 var _root: HalfRoot
@@ -191,6 +201,17 @@ func _ready() -> void:
 	arrow = PartnerArrow.new()
 	_root.add_child(arrow)
 
+	map = GameMap.new()
+	map.local = true
+	map.show_labels = false
+	map.radius = GameMap.MINI_RADIUS
+	map.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	map.offset_left = -(MINIMAP_SIZE + MINIMAP_MARGIN)
+	map.offset_top = -(MINIMAP_SIZE + MINIMAP_MARGIN)
+	map.offset_right = -MINIMAP_MARGIN
+	map.offset_bottom = -MINIMAP_MARGIN
+	_root.add_child(map)
+
 	player.hurt.connect(_on_hurt)
 
 
@@ -230,6 +251,11 @@ func hush(on: bool) -> void:
 func _show_help() -> void:
 	var covered := screen != null and screen.view(1).visible and menus.any(func(m): return m.visible)
 	_help.modulate.a = 0.0 if _hushed or covered else 1.0
+
+
+## Where the vitals and the clock block sit, in this HUD's layout units.
+func top_blocks() -> Array[Rect2]:
+	return [_vitals.get_rect(), _sky.get_rect()]
 
 
 func flash(text: String) -> void:
@@ -333,6 +359,39 @@ func _fit_half() -> void:
 	# The margins at both edges, and a gap between the blocks.
 	_label.custom_minimum_size.x = _root.size.x - right - 48.0 if half else 0.0
 	_target_box.offset_top = maxf(_vitals.size.y, _sky.size.y) + 24.0 if half else 24.0
+	# The message and key help stop short of the minimap in the bottom-right corner.
+	_foot.offset_right = -MAP_RESERVE
+	_help.autowrap_mode = wrap
+	_help.custom_minimum_size.x = _root.size.x - MAP_RESERVE - 16.0 if half else 0.0
+
+
+## Feeds the minimap this player's position and facing, the partner's if there is one, the live
+## world model and the tracked quest marker.
+func _update_map() -> void:
+	if map == null:
+		return
+	map.model = map_model
+	map.focus = Vector2(player.global_position.x, player.global_position.z)
+	var list := []
+	if partner.is_valid():
+		var other: Player = partner.call()
+		if is_instance_valid(other):
+			list.append(_pin(other))
+	list.append(_pin(player))
+	# P1 first in every half, so both maps number the pins the same way.
+	list.sort_custom(func(a: Dictionary, b: Dictionary): return a["label"] < b["label"])
+	map.pins = list
+	map.markers = markers.call() if markers.is_valid() else []
+	map.queue_redraw()
+
+
+func _pin(who: Player) -> Dictionary:
+	return {
+		"pos": Vector2(who.global_position.x, who.global_position.z),
+		"facing": who.facing(),
+		"colour": Coop.MARKS[clampi(who.input.slot, 0, 1)],
+		"label": "P%d" % (who.input.slot + 1),
+	}
 
 
 ## Below the two top blocks and the down timer and above the E line, so the arrow covers no words.
@@ -363,6 +422,16 @@ func _clear_foot() -> void:
 	var lift := mirror.reach() + 8.0 - under if mirrored else 0.0
 	_foot.offset_bottom = -16.0 - maxf(lift, 0.0)
 	var bottom := minf(-200.0, -mirror.reach() - 8.0) if mirrored else -200.0
+	# Keep the prompt centred unless it is wide enough on a half to reach the minimap.
+	var shift := 0.0
+	if screen != null and screen.view(1).visible:
+		var font := _prompt.get_theme_font("font")
+		if font != null:
+			var width := font.get_string_size(_prompt.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+					_prompt.get_theme_font_size("font_size")).x
+			shift = maxf(0.0, width * 0.5 - _root.size.x * 0.5 + MAP_RESERVE)
+	_prompt.offset_left = -shift
+	_prompt.offset_right = -shift
 	for l: Label in [_message, _help]:
 		if l.visible and l.modulate.a > 0.0:
 			bottom = minf(bottom, l.get_global_transform().origin.y / _root.scale.y - _root.position.y / _root.scale.y - _root.size.y - 4.0)
@@ -385,6 +454,7 @@ func _process(delta: float) -> void:
 	_update_tracker()
 	_join.text = join_hint.call() if join_hint.is_valid() else ""
 	_join.visible = _join.text != ""
+	_update_map()
 	_prompt.text = prompt.call()
 	_prompt.visible = _prompt.text != ""
 	_clear_foot()
