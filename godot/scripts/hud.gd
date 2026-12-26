@@ -35,6 +35,8 @@ var partner: Callable
 ## The partner's conversation as shown here, while there is a second player.
 var mirror: DialogueMirror
 var arrow: PartnerArrow
+## Returns what to ask of a player yet to join, or "". Unset unless it is wanted.
+var join_hint: Callable
 
 var _prompt: Label
 var _root: HalfRoot
@@ -51,6 +53,7 @@ var _warmth_label: Label
 var _fatigue: Bar
 var _fatigue_label: Label
 var _tracker: Label
+var _join: Label
 var _help: Label
 var _foot: VBoxContainer
 var _notice: Label
@@ -129,6 +132,9 @@ func _ready() -> void:
 	_tracker.add_theme_constant_override("outline_size", 6)
 	_tracker.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_tracker.hide()
+	_join = _make_label(sky, 20)
+	_join.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_join.hide()
 
 	_target_box = VBoxContainer.new()
 	_target_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -234,6 +240,11 @@ func flash(text: String) -> void:
 ## The tracker's one line as shown, "" while it is hidden.
 func tracker_text() -> String:
 	return _tracker.text if _tracker.visible else ""
+
+
+## What the HUD asks of a player yet to join, "" while it asks nothing.
+func join_text() -> String:
+	return _join.text if _join.visible else ""
 
 
 ## The tracked quest's current goal. Read from the sim every frame, so a load needs nothing extra.
@@ -372,6 +383,8 @@ func _process(delta: float) -> void:
 	_down.text = down_line.call() if down_line.is_valid() else ""
 	_update_food()
 	_update_tracker()
+	_join.text = join_hint.call() if join_hint.is_valid() else ""
+	_join.visible = _join.text != ""
 	_prompt.text = prompt.call()
 	_prompt.visible = _prompt.text != ""
 	_clear_foot()

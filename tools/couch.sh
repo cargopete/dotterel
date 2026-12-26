@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Couch launch on the Mac: back up the save, build the bridge, check it is the one Godot will load,
 # and start fullscreen. Written for macOS's bash 3.2.
-#   tools/couch.sh [extra Godot options, e.g. --print-fps]
+#   tools/couch.sh [extra Godot options, e.g. --print-fps] [-- game options, e.g. --half-scale=0.75]
+#   docs/COUCH.md has the rest.
 #   GODOT=/path/to/godot   COUCH_SCREEN=1 (the TV's screen number)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -52,4 +53,11 @@ options=(--path godot --fullscreen)
 if [ -n "${COUCH_SCREEN:-}" ]; then
     options+=(--screen "$COUCH_SCREEN")
 fi
-exec "$godot" "${options[@]}" "$@"
+# `--couch` is the game's own option and so goes after `--`, which your options may already hold.
+separator=--
+for argument in "$@"; do
+    if [ "$argument" = "--" ]; then
+        separator=
+    fi
+done
+exec "$godot" "${options[@]}" "$@" $separator --couch
