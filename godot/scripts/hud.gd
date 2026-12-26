@@ -203,6 +203,7 @@ func _ready() -> void:
 
 	map = GameMap.new()
 	map.local = true
+	map.show_labels = false
 	map.radius = GameMap.MINI_RADIUS
 	map.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	map.offset_left = -(MINIMAP_SIZE + MINIMAP_MARGIN)
@@ -355,6 +356,8 @@ func _fit_half() -> void:
 	_target_box.offset_top = maxf(_vitals.size.y, _sky.size.y) + 24.0 if half else 24.0
 	# The message and key help stop short of the minimap in the bottom-right corner.
 	_foot.offset_right = -MAP_RESERVE
+	_help.autowrap_mode = wrap
+	_help.custom_minimum_size.x = _root.size.x - MAP_RESERVE - 16.0 if half else 0.0
 
 
 ## Feeds the minimap this player's position and facing, the partner's if there is one, the live
@@ -364,11 +367,14 @@ func _update_map() -> void:
 		return
 	map.model = map_model
 	map.focus = Vector2(player.global_position.x, player.global_position.z)
-	var list := [_pin(player)]
+	var list := []
 	if partner.is_valid():
 		var other: Player = partner.call()
 		if is_instance_valid(other):
 			list.append(_pin(other))
+	list.append(_pin(player))
+	# P1 first in every half, so both maps number the pins the same way.
+	list.sort_custom(func(a: Dictionary, b: Dictionary): return a["label"] < b["label"])
 	map.pins = list
 	map.markers = markers.call() if markers.is_valid() else []
 	map.queue_redraw()

@@ -253,8 +253,10 @@ func make_journal(who: Player, own: Hud) -> JournalPanel:
 	panel.can_open = func(): return who.controls_enabled and sim.is_alive(who.actor_id)
 	panel.opened.connect(_take_controls.bind(who))
 	panel.opened.connect(func(): own.hush(true))
+	panel.opened.connect(func(): own.map.visible = false)
 	panel.closed.connect(_on_menu_closed.bind(who))
 	panel.closed.connect(func(): own.hush(false))
+	panel.closed.connect(func(): own.map.visible = true)
 	who.hurt.connect(func(_result): panel.close())
 	own.menus.append(panel)
 	return panel
@@ -271,8 +273,10 @@ func make_map(who: Player, own: Hud) -> MapPanel:
 	panel.marker_provider = func(): return quest_markers(who)
 	panel.opened.connect(_take_controls.bind(who))
 	panel.opened.connect(func(): own.hush(true))
+	panel.opened.connect(func(): own.map.visible = false)
 	panel.closed.connect(_on_menu_closed.bind(who))
 	panel.closed.connect(func(): own.hush(false))
+	panel.closed.connect(func(): own.map.visible = true)
 	who.hurt.connect(func(_result): panel.close())
 	own.menus.append(panel)
 	return panel

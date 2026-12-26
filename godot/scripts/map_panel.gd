@@ -49,19 +49,22 @@ func _ready() -> void:
 	_map = GameMap.new()
 	_map.local = false
 	_map.show_labels = true
-	_map.custom_minimum_size = Vector2(680, 456)
+	_map.custom_minimum_size = Vector2(484, 440)
 	box.add_child(_map)
 
 	_legend = Label.new()
 	_legend.add_theme_font_size_override("font_size", 14)
 	_legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_legend.custom_minimum_size.x = 680
+	_legend.custom_minimum_size.x = 484
 	box.add_child(_legend)
 
 	var close_button := Button.new()
 	close_button.text = "Close"
 	close_button.focus_mode = Control.FOCUS_NONE
+	# The mouse is P1's: it presses nothing of P2's.
+	if input.slot != 0:
+		close_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	close_button.pressed.connect(close)
 	box.add_child(close_button)
 	var scroll := ScrollContainer.new()
@@ -136,5 +139,5 @@ func refresh() -> void:
 	_map.model = model_provider.call() if model_provider.is_valid() else {}
 	_map.markers = marker_provider.call() if marker_provider.is_valid() else []
 	_map.queue_redraw()
-	var names := "  ".join(_map.landmark_names())
-	_legend.text = "Gold diamond: tracked quest    Arrow: player facing    %s" % names
+	var close_hint := "%s or %s" % [Glyphs.label("map", input), "Circle" if Glyphs.uses_pad(input) else "Esc"]
+	_legend.text = "Gold diamond: tracked quest    Arrow: player facing\nClose: %s" % close_hint

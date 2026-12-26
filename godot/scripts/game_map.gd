@@ -29,9 +29,9 @@ var radius := MINI_RADIUS
 ## and optional extra_landmarks for Stage 4 (#36) and later. Missing keys fall back to the layout.
 var model := {}
 ## One per player: {pos: Vector2 (x,z), facing: Vector3, colour: Color, label: String}.
-var pins: Array[Dictionary] = []
+var pins: Array = []
 ## Tracked quest objectives: {at: Vector2 (x,z), label: String, kind: String}.
-var markers: Array[Dictionary] = []
+var markers: Array = []
 ## Named places, drawn on the full map and listed by the legend.
 var extra_landmarks: Array[Dictionary] = []
 var show_labels := true
@@ -174,9 +174,8 @@ func _draw() -> void:
 	_draw_bridge()
 	_draw_camp()
 	_draw_markers(rect)
+	_draw_labels(rect)
 	_draw_pins()
-	if show_labels:
-		_draw_labels(rect)
 	draw_rect(rect, COLOUR_BORDER, false, 2.0)
 
 
@@ -284,7 +283,7 @@ func _draw_markers(rect: Rect2) -> void:
 		draw_colored_polygon(diamond, COLOUR_MARKER)
 		draw_polyline(PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]]),
 				Color(0.18, 0.1, 0.0, 1.0), 1.5)
-		if show_labels and local:
+		if local:
 			draw_circle(p, r + 3.0, Color(0.98, 0.78, 0.28, 0.25))
 
 
@@ -313,16 +312,30 @@ func _draw_labels(rect: Rect2) -> void:
 	var font := ThemeDB.fallback_font
 	if font == null:
 		return
+	var placed: Array[Rect2] = []
 	for entry: Dictionary in landmarks():
 		var at: Vector2 = entry["at"]
 		var p := world_to_map(at)
-		if not rect.grow(40.0).has_point(p):
+		if rect.has_point(p):
+			draw_circle(p, 3.0 if show_labels else 2.0, COLOUR_LABEL)
+			draw_arc(p, 5.0 if show_labels else 3.5, 0.0, TAU, 16, COLOUR_LABEL_SHADOW, 1.2)
+		if not show_labels or not rect.grow(40.0).has_point(p):
 			continue
 		var text: String = entry["name"]
-		var pos := Vector2(p.x + 8.0, p.y - 8.0)
-		pos.x = clampf(pos.x, rect.position.x + 4.0, rect.end.x - 150.0)
-		pos.y = clampf(pos.y, rect.position.y + 16.0, rect.end.y - 6.0)
+		var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		var offsets: Array[Vector2] = [
+			Vector2(8.0, -8.0), Vector2(8.0, 20.0), Vector2(-text_size.x - 8.0, -8.0),
+			Vector2(-text_size.x - 8.0, 20.0), Vector2(-text_size.x * 0.5, -26.0),
+			Vector2(-text_size.x * 0.5, 34.0), Vector2(14.0, -30.0), Vector2(14.0, 42.0),
+		]
+		var pos := Vector2.ZERO
+		for offset: Vector2 in offsets:
+			pos = p + offset
+			pos.x = clampf(pos.x, rect.position.x + 4.0, maxf(rect.end.x - text_size.x - 4.0, rect.position.x + 4.0))
+			pos.y = clampf(pos.y, rect.position.y + 16.0, maxf(rect.end.y - 6.0, rect.position.y + 16.0))
+			var box := Rect2(pos.x - 2.0, pos.y - text_size.y + 2.0, text_size.x + 4.0, text_size.y + 2.0)
+			if not placed.any(func(r: Rect2) -> bool: return r.intersects(box)):
+				break
+		placed.append(Rect2(pos.x - 2.0, pos.y - text_size.y + 2.0, text_size.x + 4.0, text_size.y + 2.0))
 		draw_string(font, pos + Vector2(1, 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, COLOUR_LABEL_SHADOW)
 		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, COLOUR_LABEL)
-		draw_circle(p, 3.0, COLOUR_LABEL)
-		draw_arc(p, 5.0, 0.0, TAU, 16, COLOUR_LABEL_SHADOW, 1.2)

@@ -4,7 +4,7 @@ extends SceneTree
 ## overlap with the rest of the HUD solo and split at 1080p and 4K.
 ##   godot --headless --fixed-fps 60 -s res://tests/map.gd
 
-const SECTIONS := 8
+const SECTIONS := 6
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(3840, 2160)]
 const SAVE := "user://map_test.ron"
 
@@ -75,6 +75,18 @@ func _key(code: Key, down: bool) -> void:
 func _tap_key(code: Key) -> void:
 	await _key(code, true)
 	await _key(code, false)
+
+
+func _click(at: Vector2) -> void:
+	for down: bool in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		root.push_input(ev, true)
+		await process_frame
+		await process_frame
 
 
 func _run() -> void:
@@ -236,7 +248,7 @@ func _check_markers() -> void:
 
 
 func _check_solo_open_close() -> void:
-	var panel := _main.map_panel
+	var panel: MapPanel = _main.map_panel
 	_check(not panel.visible, "the full map starts closed")
 	await _tap_key(KEY_N)
 	_check(panel.visible, "N opens the full map")
@@ -248,6 +260,13 @@ func _check_solo_open_close() -> void:
 	_check(panel.visible, "N opens it again")
 	await _tap_key(KEY_ESCAPE)
 	_check(not panel.visible, "Esc closes the full map")
+	# The mouse presses Close on P1's map and gives the controls back.
+	await _tap_key(KEY_N)
+	await _frames(3)
+	var close_button: Button = panel.find_children("*", "Button", true, false)[0]
+	_check(close_button.mouse_filter != Control.MOUSE_FILTER_IGNORE, "P1's Close button takes the mouse")
+	await _click(close_button.get_global_rect().get_center())
+	_check(not panel.visible and _p1.controls_enabled, "the mouse Close button shuts the map")
 	# The pad: Create/Select opens and Circle closes.
 	await _tap(0, JOY_BUTTON_BACK)
 	_check(panel.visible, "Create/Select opens the full map")
@@ -339,16 +358,21 @@ func _check_split_pins_and_open() -> void:
 		_check(mini.pin_map_facing(0).distance_to(mini.pin_map_facing(1)) > 1.5,
 				"the two pins face opposite ways")
 	# P2's map opens on P2's pad only, in P2's own half.
-	var map2 := _main.coop.map_panel
-	var map1 := _main.map_panel
+	var map2: MapPanel = _main.coop.map_panel
+	var map1: MapPanel = _main.map_panel
 	await _tap(1, JOY_BUTTON_BACK)
 	await _frames(4)
 	_check(map2.visible and not map1.visible, "P2's Create opens P2's map only")
 	_check(_p1.controls_enabled and not _p2.controls_enabled, "P1 keeps playing while P2 reads the map")
+	var close2: Button = map2.find_children("*", "Button", true, false)[0]
+	_check(close2.mouse_filter == Control.MOUSE_FILTER_IGNORE, "P2's Close button ignores P1's mouse")
+	await _click(close2.get_global_rect().get_center())
+	_check(map2.visible, "P1's mouse does not close P2's map")
+	_check(not map1.visible, "and not P1's map either")
 	var split: SplitScreen = _main.split_screen
 	var half1 := split.view(0).get_global_rect()
 	var half2 := split.view(1).get_global_rect()
-	var r2 := map2.rect()
+	var r2: Rect2 = map2.rect()
 	_check(half2.encloses(r2), "P2's full map stays in P2's half")
 	_check(not r2.intersects(half1), "P2's full map does not cross into P1's half")
 	_check(map2.canvas().pins.size() == 2, "P2's full map pins both players")
@@ -362,7 +386,7 @@ func _check_split_pins_and_open() -> void:
 	await _tap(0, JOY_BUTTON_BACK)
 	await _frames(4)
 	_check(map1.visible and not map2.visible, "P1's Create opens P1's map only")
-	var r1 := map1.rect()
+	var r1: Rect2 = map1.rect()
 	_check(half1.encloses(r1), "P1's full map stays in P1's half")
 	_check(not r1.intersects(half2), "P1's full map does not cross into P2's half")
 	_p1.hurt.emit("hit")
@@ -378,9 +402,9 @@ func _check_split_pins_and_open() -> void:
 	for i in SIZES.size():
 		root.size = SIZES[i]
 		await _frames(10)
-		var share = _main.split_screen
-		var v0 := share.view(0).get_global_rect()
-		var v1 := share.view(1).get_global_rect()
+		var share: SplitScreen = _main.split_screen
+		var v0: Rect2 = share.view(0).get_global_rect()
+		var v1: Rect2 = share.view(1).get_global_rect()
 		var m0: Rect2 = _hud0.map.get_global_rect()
 		var m1: Rect2 = _hud1.map.get_global_rect()
 		_check(v0.encloses(m0), "split %dp: P1's minimap is inside P1's half" % SIZES[i].y)
