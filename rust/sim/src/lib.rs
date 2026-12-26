@@ -7,6 +7,9 @@ pub mod combat;
 pub mod downed;
 pub mod food;
 pub mod inventory;
+pub mod loot;
+#[cfg(test)]
+mod loot_world_tests;
 pub mod modifiers;
 pub mod needs;
 pub mod party;

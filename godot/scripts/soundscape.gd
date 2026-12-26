@@ -11,7 +11,7 @@ const LEVELS_DB := {
 	"step": -8.0, "swing": -4.0, "dodge": -6.0, "jump": -5.0, "land": -1.0,
 	"hit": 3.0, "heavy_hit": 6.0, "fall": 4.0, "hurt": 6.0,
 	"block": 2.0, "parry": 5.0, "guard_break": 6.0,
-	"windup": 4.0, "overhead": 6.0, "pickup": -2.0, "pack": -2.0,
+	"windup": 4.0, "overhead": 6.0, "pickup": -2.0, "pack": -2.0, "loot": 0.0,
 	"robin": 4.0, "owl": 2.0, "fire": -6.0,
 }
 const AMBIENT := ["robin", "owl"]

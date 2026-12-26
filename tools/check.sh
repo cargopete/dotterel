@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # cargo tests, the gdext build, then the headless Godot smoke, quest, dialogue, journal, fight, steering,
-# movement, day/night, loot, cooking, per-player input, co-op state, state, ambusher, inn, desktop,
-# save-file, split-screen, drop-in, per-player UI, downed and revive, give and shared rest, co-op seams, partner view,
-# interface, world contract and quest dead-end tests.
+# movement, day/night, loot, loot drop, co-op loot, cooking, per-player input, co-op state, state, ambusher, inn,
+# desktop, save-file, split-screen, drop-in, per-player UI, downed and revive, give and shared rest, co-op seams,
+# partner view, interface, world contract and quest dead-end tests.
 # `check.sh --scan-log FILE` only checks a saved Godot log for errors; gate.sh uses it too.
 set -euo pipefail
 
@@ -95,6 +95,8 @@ run steering
 run movement
 run daynight
 run loot
+run loot_drops
+run coop_loot
 run cooking
 run coop_input
 run state

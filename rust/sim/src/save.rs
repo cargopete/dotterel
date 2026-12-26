@@ -549,8 +549,14 @@ mod tests {
             position: [1.0, 0.0, 1.0],
             out_at: 90_000,
         });
-        sim.loot
-            .insert(900, crate::inventory::LootBag::bandit([2.0, 0.0, 2.0]));
+        sim.loot.insert(
+            900,
+            crate::inventory::LootBag {
+                position: [2.0, 0.0, 2.0],
+                contents: Default::default(),
+                coin: 3,
+            },
+        );
         let loaded = from_str(&to_string(&sim).unwrap()).unwrap();
         assert_eq!((loaded.journal.coin, loaded.journal.flags.len()), (7, 1));
         assert!(loaded.loot.contains_key(&900), "loot");

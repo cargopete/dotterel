@@ -8,6 +8,7 @@ use crate::clock::{HOUR, TIME_SCALE, WorldClock};
 use crate::combat::{Defence, Guard, PARRY_IMPACT, Reaction, Stability};
 use crate::food::{Effect, WARMED_C};
 use crate::inventory::{Container, ItemId, LootBag, PICKUP_RANGE, distance};
+use crate::loot;
 use crate::modifiers::{self, Modifiers};
 use crate::party::RestOffer;
 use crate::quest::{Event, Journal, QuestBook, QuestError};
@@ -39,6 +40,15 @@ pub enum ActorKind {
 }
 
 impl ActorKind {
+    /// The `data/loot.ron` table this kind drops from. A new enemy or NPC has to answer here.
+    pub fn loot_table(self) -> Option<&'static str> {
+        match self {
+            Self::Bandit => Some("bandit"),
+            // You are robbed rather than looted, and a practice dummy carries nothing.
+            Self::Player | Self::Dummy => None,
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "player" => Some(Self::Player),
@@ -326,11 +336,18 @@ impl Sim {
 
     /// Called once, as an actor dies.
     fn drop_loot(&mut self, id: ActorId) {
-        if let Some(a) = self.actors.get(&id)
-            && a.kind == ActorKind::Bandit
-        {
-            let bag = LootBag::bandit(a.position);
-            self.add_bag(bag);
+        let Some(a) = self.actors.get(&id) else {
+            return;
+        };
+        if let Some(t) = a.kind.loot_table().and_then(loot::table) {
+            let position = a.position;
+            // Drawn from the saved generator, so a reload cannot reroll the same death.
+            let (contents, coin) = t.roll(self.rng.next_u64(), self.clock.seconds);
+            self.add_bag(LootBag {
+                position,
+                contents,
+                coin,
+            });
         }
     }
 
@@ -366,7 +383,12 @@ impl Sim {
                 taken.add(id, 1);
             }
         }
-        if b.contents.items.is_empty() {
+        // Coin weighs nothing and goes to the shared purse.
+        self.journal.coin = self
+            .journal
+            .coin
+            .saturating_add(std::mem::take(&mut b.coin));
+        if b.is_empty() {
             self.loot.remove(&bag);
         }
         taken.items.into_iter().collect()
@@ -400,6 +422,7 @@ impl Sim {
                 self.add_bag(LootBag {
                     position: at,
                     contents,
+                    coin: 0,
                 });
             }
         }
@@ -994,12 +1017,10 @@ mod tests {
         assert!(sim.loot_bag(bag).is_empty(), "out of reach");
         sim.actor_mut(p).unwrap().position = [0.0; 3];
         let before = sim.inventory.weight();
+        let dropped = sim.loot[&bag].contents.clone();
         let taken = sim.loot_bag(bag);
-        assert_eq!(
-            taken,
-            [(ItemId::Ration, 2), (ItemId::Water, 1), (ItemId::Herbs, 2)]
-        );
-        assert!((sim.inventory.weight() - before - 2.2).abs() < 1e-4);
+        assert_eq!(taken, dropped.items.clone().into_iter().collect::<Vec<_>>());
+        assert!((sim.inventory.weight() - before - dropped.weight()).abs() < 1e-4);
         assert!(sim.loot.is_empty());
     }
 
@@ -1010,8 +1031,9 @@ mod tests {
         sim.apply_hit(b, 999.0, 0.0);
         let bag = *sim.loot.keys().next().unwrap();
         while sim.inventory.add(ItemId::Water, 1) {}
+        let dropped = sim.loot[&bag].contents.clone();
         assert!(sim.loot_bag(bag).is_empty());
-        assert_eq!(sim.loot[&bag], LootBag::bandit([0.0; 3]));
+        assert_eq!(sim.loot[&bag].contents, dropped);
     }
 
     #[test]
