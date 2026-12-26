@@ -417,8 +417,16 @@ func _clear_foot() -> void:
 	var lift := mirror.reach() + 8.0 - under if mirrored else 0.0
 	_foot.offset_bottom = -16.0 - maxf(lift, 0.0)
 	var bottom := minf(-200.0, -mirror.reach() - 8.0) if mirrored else -200.0
-	_prompt.offset_left = -MAP_RESERVE * 0.5
-	_prompt.offset_right = -MAP_RESERVE * 0.5
+	# Keep the prompt centred unless it is wide enough on a half to reach the minimap.
+	var shift := 0.0
+	if screen != null and screen.view(1).visible:
+		var font := _prompt.get_theme_font("font")
+		if font != null:
+			var width := font.get_string_size(_prompt.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+					_prompt.get_theme_font_size("font_size")).x
+			shift = maxf(0.0, width * 0.5 - _root.size.x * 0.5 + MAP_RESERVE)
+	_prompt.offset_left = -shift
+	_prompt.offset_right = -shift
 	for l: Label in [_message, _help]:
 		if l.visible and l.modulate.a > 0.0:
 			bottom = minf(bottom, l.get_global_transform().origin.y / _root.scale.y - _root.position.y / _root.scale.y - _root.size.y - 4.0)
