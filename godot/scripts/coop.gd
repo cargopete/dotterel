@@ -38,6 +38,7 @@ var _down := {}
 var hud: Hud
 var inventory_panel: InventoryPanel
 var journal_panel: JournalPanel
+var map_panel: MapPanel
 var cook_menu: CookMenu
 var rest_menu: RestMenu
 var dialogue_panel: DialoguePanel
@@ -224,7 +225,7 @@ func leave() -> void:
 	_leaving.append(second)
 	second = null
 	_lost = false
-	for node: Node in [hud, inventory_panel, journal_panel, cook_menu, rest_menu, rest_ask, dialogue_panel]:
+	for node: Node in [hud, inventory_panel, journal_panel, map_panel, cook_menu, rest_menu, rest_ask, dialogue_panel]:
 		node.queue_free()
 	for mirror in mirrors:
 		main.hud.menus.erase(mirror)
@@ -235,6 +236,7 @@ func leave() -> void:
 	hud = null
 	inventory_panel = null
 	journal_panel = null
+	map_panel = null
 	cook_menu = null
 	rest_menu = null
 	dialogue_panel = null
@@ -372,6 +374,7 @@ func _on_hurt(result: String) -> void:
 	if result != "dodged" and result != "block" and not result.begins_with("parry"):
 		main.close_talk(second)
 		inventory_panel.close()
+		map_panel.close()
 		cook_menu.close()
 		rest_menu.close()
 		rest_ask.close()
@@ -465,7 +468,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _close_panels() -> void:
 	if inventory_panel:
-		for panel: CanvasLayer in [inventory_panel, journal_panel, cook_menu, rest_menu, rest_ask]:
+		for panel: CanvasLayer in [inventory_panel, journal_panel, map_panel, cook_menu, rest_menu, rest_ask]:
 			panel.close()
 		main.close_talk(second)
 
@@ -500,11 +503,14 @@ func _make_ui() -> void:
 	hud.prompt = main.prompt.bind(second)
 	hud.partner = main.other_player.bind(second)
 	add_child(hud)
+	main.setup_hud_map(hud, second)
 	inventory_panel = main.make_inventory(second, hud)
 	inventory_panel.bedroll_requested.connect(main._on_bedroll_used.bind(second))
 	add_child(inventory_panel)
 	journal_panel = main.make_journal(second, hud)
 	add_child(journal_panel)
+	map_panel = main.make_map(second, hud)
+	add_child(map_panel)
 	cook_menu = main.make_cook(second, hud)
 	add_child(cook_menu)
 	rest_menu = main.make_rest(second, hud)
