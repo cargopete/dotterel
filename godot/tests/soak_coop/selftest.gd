@@ -88,6 +88,28 @@ func _run() -> void:
 	await _step(11 * F)
 	_expect("never-woke")
 
+	# A partner who lies long and then falls to the defeat of both is not one who never woke.
+	await _fresh()
+	sim.apply_hit(main.coop.second.actor_id, 1000.0, 0.0)
+	# The frame a blow lands on, before the game has laid them down.
+	_watch()
+	await _step(12 * F)
+	sim.apply_hit(main.player.actor_id, 1000.0, 0.0)
+	await _step(3 * F)
+	var cried := faults.keys().any(func(k): return k.begins_with("never-woke"))
+	print("%s  quiet at the defeat of both" % ("FAIL" if cried else "ok  "))
+	if cried:
+		_silent += 1
+
+	# Downed and never got up: the bleed-out alone is 45 s, so the detector allows that long, no more.
+	await _fresh()
+	sim.apply_hit(main.coop.second.actor_id, 1000.0, 0.0)
+	sim.go_down(main.coop.second.actor_id)
+	main.coop.set_physics_process(false)
+	sim.set_process(false)
+	await _step(51 * F)
+	_expect("never-woke:p2-down")
+
 	await _fresh()
 	_break_save = true
 	await _do_roundtrip()

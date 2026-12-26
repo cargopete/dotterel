@@ -74,7 +74,7 @@ func open(for_loss := false) -> void:
 	_asked = ""
 	_armed = null
 	_mouse_before = Input.mouse_mode
-	if not Glyphs.uses_pad(main.player.input):
+	if not main.couch.on and not Glyphs.uses_pad(main.player.input):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
 	show()

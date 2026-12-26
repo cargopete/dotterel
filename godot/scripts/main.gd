@@ -74,6 +74,9 @@ var camp: BanditCamp
 var _camp_text: Dictionary
 var sound: Soundscape
 var split_screen: SplitScreen
+var couch: Couch
+## What followed `--` on the command line. A test gives its own.
+var launch_args := OS.get_cmdline_user_args()
 var bandits: Array[Bandit] = []
 var pickups: Array[Node3D] = []
 
@@ -122,10 +125,17 @@ func _ready() -> void:
 	sound.sim = sim
 	add_child(sound)
 
+	couch = Couch.new()
+	couch.main = self
+	couch.read(launch_args)
+
 	player = Player.new()
 	player.sim = sim
 	player.actor_id = sim.spawn("player")
 	add_child(player)
+	if couch.on:
+		# PlayStation names before anything has been touched.
+		player.input.last_used = PlayerInput.JOYPAD
 	player.global_position = _spawn_point
 	player.hurt.connect(_on_player_hurt)
 	players.append(player)
@@ -134,7 +144,7 @@ func _ready() -> void:
 	split_screen.sound = sound
 	add_child(split_screen)
 	split_screen.follow(player)
-	if "--split-debug" in OS.get_cmdline_user_args():
+	if "--split-debug" in launch_args:
 		split_screen.toggle_debug.call_deferred()
 
 	dummy = Dummy.new()
@@ -172,7 +182,10 @@ func _ready() -> void:
 	hud.prompt = prompt
 	hud.screen = split_screen
 	hud.partner = other_player.bind(player)
+	if couch.on:
+		hud.join_hint = couch.join_hint
 	add_child(hud)
+	add_child(couch)
 
 	rest_menu = make_rest(player, hud)
 	add_child(rest_menu)
@@ -288,18 +301,31 @@ func make_dialogue(who: Player) -> DialoguePanel:
 
 
 func _process(_delta: float) -> void:
-	# On the couch the pointer stays out of the picture.
-	if coop.second and Glyphs.uses_pad(player.input):
-		if Input.mouse_mode != Input.MOUSE_MODE_HIDDEN:
-			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
-	elif Input.mouse_mode == Input.MOUSE_MODE_HIDDEN and player.controls_enabled:
-		# P2 has left, or P1 has gone back to the mouse.
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var mouse := next_mouse_mode(Input.mouse_mode)
+	if mouse != Input.mouse_mode:
+		Input.mouse_mode = mouse
 	day_night.show_hour(sim.hour_of_day() if lighting_hour_override < 0.0 else lighting_hour_override)
 	camp.set_opened(sim.quest_stage(TALLY) in ["found", "returned", "kept"])
 	for v in villagers:
 		v.keep_hours(_evening())
 	_show_name_tags()
+
+
+## On the couch the pointer stays out of the picture.
+func pointer_unwanted() -> bool:
+	return couch.on or (coop.second != null and Glyphs.uses_pad(player.input))
+
+
+## What the mouse should be doing this frame, given what it does now.
+func next_mouse_mode(now: Input.MouseMode) -> Input.MouseMode:
+	if coop.second and Glyphs.uses_pad(player.input):
+		return Input.MOUSE_MODE_HIDDEN
+	if couch.on and now == Input.MOUSE_MODE_VISIBLE:
+		return Input.MOUSE_MODE_HIDDEN
+	# P2 has left, P1 has gone back to the mouse, or `--couch` has nothing left open.
+	if now == Input.MOUSE_MODE_HIDDEN and player.controls_enabled:
+		return Input.MOUSE_MODE_CAPTURED
+	return now
 
 
 func _physics_process(delta: float) -> void:
@@ -804,8 +830,7 @@ func _take_controls(who: Player = null) -> void:
 	who = who if who else player
 	who.controls_enabled = false
 	if who == player:
-		# On the couch the pointer stays out of the picture.
-		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if coop.second and Glyphs.uses_pad(player.input) else Input.MOUSE_MODE_VISIBLE
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if pointer_unwanted() else Input.MOUSE_MODE_VISIBLE
 
 
 func _on_menu_closed(who: Player = null) -> void:

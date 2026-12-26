@@ -106,12 +106,15 @@ run prompt
 run saves 'load failed: No such file or directory \(os error 2\)' 'load failed: decode: .*'
 run coop_split
 run coop_join
+run coop_couch
 run coop_ui_focus
 run coop_solo_fixes
 run coop_quests
 run coop_downed
 run coop_share
 run coop_seams
+run coop_edges
+run coop_items
 # Found by the co-op soak: two identical pads back after both dropped are claimed, not guessed.
 run soak_coop/test_pads_swap_after_both_drop
 run coop_view

@@ -76,6 +76,11 @@ it. To go back to one, quit,
 rename `camp.ron` so it is not lost, then copy the one you want to `camp.ron`. A kept save from
 another build loads only in that build.
 
+### Couch co-op
+
+Two players on one screen with two DualSense controllers: `tools/couch.sh`, and
+[docs/COUCH.md](docs/COUCH.md).
+
 ### macOS
 
 Not yet tried on a Mac.

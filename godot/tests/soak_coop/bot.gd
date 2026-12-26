@@ -28,6 +28,7 @@ var faults := {}
 var stages := {}
 var history: Array[String] = []
 var _dead_since := [-1, -1]
+var _down_since := [-1, -1]
 var _split_since := 0
 var _was_split := false
 var _idle := 0
@@ -205,8 +206,8 @@ func _tap(i: int, index: JoyButton, mod := -1, wait := 4) -> void:
 	var other := _p(1 - i)
 	var before := _private(1 - i)
 	var hp: float = _health(1 - i)
-	# The pause menu is shared: what is pressed in it may rightly change either.
-	var shared: bool = main.pause_menu.visible
+	# The pause menu and a rest question are shared: what is pressed in one may rightly change either.
+	var shared: bool = main.pause_menu.visible or _rest_asking()
 	if mod >= 0:
 		_button(device, mod, true)
 		await _step(1)
@@ -219,8 +220,15 @@ func _tap(i: int, index: JoyButton, mod := -1, wait := 4) -> void:
 	if other and is_instance_valid(other) and _p(1 - i) == other and _alive(1 - i) and _health(1 - i) >= hp:
 		var after := _private(1 - i)
 		# A load, a rest or a pause by one player may rightly change the other.
-		if after["panels"] != before["panels"] and mod != START and index != START and not shared:
+		if after["panels"] != before["panels"] and mod != START and index != START and not shared and not _rest_asking():
 			_fault("input-crossed", "p%d-button%d" % [i + 1, index], {"partner_before": before, "partner_after": after})
+
+
+## Whether either half is showing the shared rest question.
+func _rest_asking() -> bool:
+	if is_instance_valid(main.rest_ask) and main.rest_ask.visible:
+		return true
+	return main.coop.rest_ask != null and is_instance_valid(main.coop.rest_ask) and main.coop.rest_ask.visible
 
 
 func _health(i: int) -> float:
@@ -234,6 +242,10 @@ func _health(i: int) -> float:
 
 func _alive(i: int) -> bool:
 	return _p(i) != null and sim.is_alive(_p(i).actor_id)
+
+
+func _downed(i: int) -> bool:
+	return _p(i) != null and sim.is_downed(_p(i).actor_id)
 
 
 # ------------------------------------------------------------- watching
@@ -257,14 +269,28 @@ func _watch() -> void:
 		var p := _p(i)
 		if not p:
 			_dead_since[i] = -1
+			_down_since[i] = -1
 			continue
 		var at := p.global_position
 		if at.y < -6.0 or absf(at.x) > Terrain.SIZE * 0.5 or absf(at.z) > Terrain.SIZE * 0.5:
 			_fault("off-map", "p%d" % (i + 1), {"at": at})
 		if sim.is_alive(p.actor_id) or p.input.lost:
 			_dead_since[i] = -1
+			_down_since[i] = -1
+		elif _downed(i):
+			# Downed: a partner gets them up, or the bleed runs out into the usual defeat.
+			# The clock holds while the game is paused or a pad is lost, or with no partner in.
+			# A defeat that ends it starts the usual clock afresh.
+			_dead_since[i] = -1
+			if _down_since[i] < 0 or paused or main.coop._lost or main.coop.second == null:
+				_down_since[i] = frame
+			elif frame - _down_since[i] >= 40 and not _open(i).is_empty():
+				_fault("dead-with-a-panel", "p%d-%s" % [i + 1, _open(i)[0][0]], {})
+			elif frame - _down_since[i] > 50 * F:
+				_fault("never-woke", "p%d-down" % (i + 1), {"at": at, "bleed_left": sim.bleed_left(p.actor_id)})
 		elif _dead_since[i] < 0 or paused:
 			_dead_since[i] = frame
+			_down_since[i] = -1
 		elif frame - _dead_since[i] >= 40 and not _open(i).is_empty():
 			_fault("dead-with-a-panel", "p%d-%s" % [i + 1, _open(i)[0][0]], {})
 		elif frame - _dead_since[i] > 10 * F:
@@ -296,7 +322,7 @@ func _open(i: int) -> Array:
 	if not p:
 		return out
 	var owner: Object = main if i == 0 else main.coop
-	for what: String in ["inventory_panel", "journal_panel", "cook_menu", "rest_menu", "dialogue_panel"]:
+	for what: String in ["inventory_panel", "journal_panel", "cook_menu", "rest_menu", "rest_ask", "dialogue_panel"]:
 		var panel: CanvasLayer = owner.get(what)
 		if is_instance_valid(panel) and panel.visible:
 			out.append([what.get_slice("_", 0), panel])
@@ -542,7 +568,8 @@ func _do_fight() -> void:
 func _do_lose() -> void:
 	var down := []
 	var first := rng.randi() % 2
-	for i in [first, 1 - first] if rng.randf() < 0.4 else [first]:
+	var both := rng.randf() < 0.4 and _p(1) != null
+	for i in [first, 1 - first] if both else [first]:
 		if _alive(i):
 			# With a panel open as often as not.
 			if rng.randf() < 0.5 and _pad(i) >= 0:
@@ -550,10 +577,67 @@ func _do_lose() -> void:
 			_p(i).receive_hit(1000.0, 0.0)
 			down.append(i)
 			await _step(rng.randi() % 60)
-	await _step(4 * F)
-	for i in down:
-		if _p(i) and not _p(i).input.lost and not _alive(i):
-			_fault("never-woke", "p%d-after-blow" % (i + 1), {})
+	if down.is_empty():
+		return
+	var fallen: int = down[0]
+	if down.size() > 1:
+		# Both down is the usual defeat: both are up again after the fall.
+		await _step(4 * F)
+		for i in down:
+			if _p(i) and not _p(i).input.lost and not _alive(i) and not _downed(i):
+				_fault("never-woke", "p%d-after-blow" % (i + 1), {})
+		return
+	if not _downed(fallen):
+		# A lone fall (partner gone), or one that ended at once: the usual defeat.
+		await _step(4 * F)
+		if _p(fallen) and not _p(fallen).input.lost and not _alive(fallen) and not _downed(fallen):
+			_fault("never-woke", "p%d-after-blow" % (fallen + 1), {})
+		return
+	var by := 1 - fallen
+	# Sometimes let the partner bleed out: 45 s, then the usual defeat.
+	if rng.randf() < 0.25 or not _p(by) or not _alive(by) or _pad(by) < 0:
+		counts["bled_out"] = counts.get("bled_out", 0) + 1
+		var waited := 0
+		while waited < 50 * F and _p(fallen) and not _alive(fallen) and not _p(fallen).input.lost:
+			await _step(F)
+			waited += F
+		if _p(fallen) and not _p(fallen).input.lost and not _alive(fallen) and not _downed(fallen):
+			_fault("never-woke", "p%d-after-blow" % (fallen + 1), {"waited_s": waited / F})
+		return
+	# A downed partner is got up by holding Triangle beside them, maybe after a false start.
+	counts["revived"] = counts.get("revived", 0) + 1
+	await _stand_beside(by, fallen)
+	if _downed(fallen) and _alive(by) and _pad(by) >= 0:
+		var device := _pad(by)
+		_button(device, Y, true)
+		await _step(rng.randi() % 60 + 200)
+		_button(device, Y, false)
+		await _step(20)
+	if _downed(fallen) and _p(by) and _alive(by) and _pad(by) >= 0:
+		# Once more: a bandit may have broken the first hold.
+		await _stand_beside(by, fallen)
+		_button(_pad(by), Y, true)
+		var held := 0
+		while held < 4 * F and _downed(fallen) and _alive(by) and _p(fallen):
+			await _step(10)
+			held += 10
+		_button(_pad(by), Y, false)
+		await _step(10)
+	if _p(fallen) and not _p(fallen).input.lost and not _alive(fallen) and not _downed(fallen):
+		_fault("never-woke", "p%d-after-blow" % (fallen + 1), {})
+	if _downed(fallen) and _p(fallen) and not _p(fallen).input.lost and not _p(fallen).controls_enabled:
+		_fault("controls-stuck", "p%d-downed" % (fallen + 1), {})
+
+
+## Walks `by` up to a downed partner, within reach of a revive.
+func _stand_beside(by: int, fallen: int) -> void:
+	var at: Vector3 = _p(fallen).global_position
+	if _flat(_p(by).global_position, at) > 1.4:
+		await _walk([at, at], 8 * F, 1.4)
+	if _flat(_p(by).global_position, at) > 1.9 and _p(by) and _alive(by) and _downed(fallen):
+		await _hop(by, at)
+	if _p(by) and _pad(by) >= 0:
+		_neutral(_pad(by))
 
 
 func _fire_near(i: int) -> bool:
@@ -605,8 +689,31 @@ func _do_rest() -> void:
 		counts["rest_menu_p%d" % (i + 1)] = counts.get("rest_menu_p%d" % (i + 1), 0) + 1
 		_meanwhile(1 - i)
 		await _step(30)
-		await _tap(i, A if rng.randf() < 0.8 else X, -1, 30)
+		var yes := rng.randf() < 0.8
+		await _tap(i, A if yes else X, -1, 30)
+		if yes:
+			await _rest_answer(i)
 	_rest_pad(1 - i)
+
+
+## The other half is asked to agree to a shared rest: answer as the asked player, or call it off.
+func _rest_answer(asker: int) -> void:
+	if not _rest_asking():
+		return
+	var other := 1 - asker
+	counts["rest_asked"] = counts.get("rest_asked", 0) + 1
+	# The question ignores a press already on its way while it settles.
+	await _step(35)
+	if not _rest_asking():
+		return
+	if _p(other) and _pad(other) >= 0 and rng.randf() < 0.7:
+		counts["rest_agreed"] = counts.get("rest_agreed", 0) + 1
+		await _tap(other, A, -1, 30)
+	elif (_p(other) and _pad(other) >= 0) or _pad(asker) >= 0:
+		counts["rest_declined"] = counts.get("rest_declined", 0) + 1
+		# The asked player's Circle says not now; the asker's calls it off.
+		var by := other if _p(other) and _pad(other) >= 0 and rng.randf() < 0.7 else asker
+		await _tap(by, B, -1, 20)
 
 
 func _do_panels() -> void:
