@@ -1,0 +1,26 @@
+name: Restore executable bit
+
+on:
+  push:
+    branches: [land/couch-48]
+
+permissions:
+  contents: write
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore executable bits
+        run: |
+          chmod +x tools/check.sh tools/couch.sh
+          git config user.name "Petko Pavlovski"
+          git config user.email "cargopete@users.noreply.github.com"
+          git add tools/check.sh tools/couch.sh
+          if git diff --cached --quiet; then
+            echo "already executable"
+          else
+            git commit -m "Restore executable bits on check and couch scripts"
+            git push
+          fi
