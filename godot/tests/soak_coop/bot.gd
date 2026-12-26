@@ -28,6 +28,7 @@ var faults := {}
 var stages := {}
 var history: Array[String] = []
 var _dead_since := [-1, -1]
+var _down_since := [-1, -1]
 var _split_since := 0
 var _was_split := false
 var _idle := 0
@@ -130,6 +131,7 @@ func _launch() -> void:
 		Input.joy_connection_changed.emit(id, true)
 		_neutral(id)
 	_dead_since = [-1, -1]
+	_down_since = [-1, -1]
 	await _step(30)
 
 
@@ -206,7 +208,9 @@ func _tap(i: int, index: JoyButton, mod := -1, wait := 4) -> void:
 	var before := _private(1 - i)
 	var hp: float = _health(1 - i)
 	# The pause menu is shared: what is pressed in it may rightly change either.
-	var shared: bool = main.pause_menu.visible
+	# Nor is a rest question, which shows on both halves by design, whether it is open now or
+	# opens because this press accepts a rest on the presser's own half.
+	var shared: bool = main.pause_menu.visible or _question()
 	if mod >= 0:
 		_button(device, mod, true)
 		await _step(1)
@@ -219,8 +223,13 @@ func _tap(i: int, index: JoyButton, mod := -1, wait := 4) -> void:
 	if other and is_instance_valid(other) and _p(1 - i) == other and _alive(1 - i) and _health(1 - i) >= hp:
 		var after := _private(1 - i)
 		# A load, a rest or a pause by one player may rightly change the other.
-		if after["panels"] != before["panels"] and mod != START and index != START and not shared:
+		if after["panels"] != before["panels"] and mod != START and index != START and not shared and not _question():
 			_fault("input-crossed", "p%d-button%d" % [i + 1, index], {"partner_before": before, "partner_after": after})
+
+
+## Whether either half is showing the rest question.
+func _question() -> bool:
+	return main.rest_ask.visible or (main.coop.rest_ask != null and main.coop.rest_ask.visible)
 
 
 func _health(i: int) -> float:
@@ -257,18 +266,38 @@ func _watch() -> void:
 		var p := _p(i)
 		if not p:
 			_dead_since[i] = -1
+			_down_since[i] = -1
 			continue
 		var at := p.global_position
 		if at.y < -6.0 or absf(at.x) > Terrain.SIZE * 0.5 or absf(at.z) > Terrain.SIZE * 0.5:
 			_fault("off-map", "p%d" % (i + 1), {"at": at})
 		if sim.is_alive(p.actor_id) or p.input.lost:
 			_dead_since[i] = -1
-		elif _dead_since[i] < 0 or paused:
+			_down_since[i] = -1
+		elif paused:
 			_dead_since[i] = frame
-		elif frame - _dead_since[i] >= 40 and not _open(i).is_empty():
-			_fault("dead-with-a-panel", "p%d-%s" % [i + 1, _open(i)[0][0]], {})
-		elif frame - _dead_since[i] > 10 * F:
-			_fault("never-woke", "p%d" % (i + 1), {"at": at})
+			_down_since[i] = frame
+		elif sim.is_downed(p.actor_id):
+			# Downed is not a fault while the bleed-out can still end it: 45 s to bleed, then the defeat wait.
+			if _dead_since[i] < 0:
+				_dead_since[i] = frame
+			if _down_since[i] < 0:
+				_down_since[i] = frame
+			if frame - _dead_since[i] >= 40 and not _open(i).is_empty():
+				_fault("dead-with-a-panel", "p%d-%s" % [i + 1, _open(i)[0][0]], {})
+			elif frame - _down_since[i] > 50 * F:
+				_fault("never-woke", "p%d-down" % (i + 1), {"at": at})
+		else:
+			if _down_since[i] >= 0:
+				# The bleed-out just ended; the defeat wait starts from here.
+				_down_since[i] = -1
+				_dead_since[i] = frame
+			if _dead_since[i] < 0:
+				_dead_since[i] = frame
+			if frame - _dead_since[i] >= 40 and not _open(i).is_empty():
+				_fault("dead-with-a-panel", "p%d-%s" % [i + 1, _open(i)[0][0]], {})
+			elif frame - _dead_since[i] > 10 * F:
+				_fault("never-woke", "p%d" % (i + 1), {"at": at})
 	# Cameras, once the split has had time to slide.
 	var split: bool = main.coop.second != null
 	if split != _was_split:
@@ -296,7 +325,7 @@ func _open(i: int) -> Array:
 	if not p:
 		return out
 	var owner: Object = main if i == 0 else main.coop
-	for what: String in ["inventory_panel", "journal_panel", "cook_menu", "rest_menu", "dialogue_panel"]:
+	for what: String in ["inventory_panel", "journal_panel", "cook_menu", "rest_menu", "rest_ask", "dialogue_panel"]:
 		var panel: CanvasLayer = owner.get(what)
 		if is_instance_valid(panel) and panel.visible:
 			out.append([what.get_slice("_", 0), panel])
@@ -550,7 +579,8 @@ func _do_lose() -> void:
 			_p(i).receive_hit(1000.0, 0.0)
 			down.append(i)
 			await _step(rng.randi() % 60)
-	await _step(4 * F)
+	# A blow knocks them down for the 45 s bleed-out and the 1.5 s defeat wait; after that they must be up.
+	await _step(50 * F)
 	for i in down:
 		if _p(i) and not _p(i).input.lost and not _alive(i):
 			_fault("never-woke", "p%d-after-blow" % (i + 1), {})

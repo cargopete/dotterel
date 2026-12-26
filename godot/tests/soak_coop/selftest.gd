@@ -89,6 +89,15 @@ func _run() -> void:
 	_expect("never-woke")
 
 	await _fresh()
+	# Downed and never got up: the bleed-out alone is 45 s, so the detector allows it that long, no more.
+	sim.apply_hit(main.coop.second.actor_id, 1000.0, 0.0)
+	sim.go_down(main.coop.second.actor_id)
+	main.coop.set_physics_process(false)
+	sim.set_process(false)
+	await _step(51 * F)
+	_expect("never-woke")
+
+	await _fresh()
 	_break_save = true
 	await _do_roundtrip()
 	_expect("save-differs")
