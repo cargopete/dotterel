@@ -3,9 +3,11 @@
 ## What it is
 
 Dotterel is an Outward-shaped survival RPG, built for its author to play on his Mac. It is a small
-game, not a product for a market. It plays solo today. Two-player split-screen couch co-op on two
-DualSense pads is being built (issues #41 to #49, character customisation in #51). The setting is Hollin Bridge, a town on the North
-Tyne in Avalon, autumn 2091. Taste: Outward, WoW Wrath of the Lich King, Fable 3.
+game, not a product for a market. It plays solo or as two-player split-screen couch co-op on two
+DualSense pads; co-op work packages #41 to #47 are done, while the co-op soak, gate and couch
+packaging (#48) and Mac couch acceptance (#49) are open. Character customisation for P1 and P2 is
+#51. The setting is Hollin Bridge, a town on the North Tyne in Avalon, autumn 2091. Taste: Outward,
+WoW Wrath of the Lich King, Fable 3.
 
 ## Who decides
 
@@ -27,9 +29,9 @@ is good. Ask when a change alters how the game feels and the notes do not settle
 
 ## Scope
 
-[plan.md](plan.md) is the stage list, and open issues add to it (co-op is in the issues, not yet in
-the plan). Where they differ, the newer issue wins. The plan's "Later" section (more regions and
-enemies) is not a licence to start on them.
+[plan.md](plan.md) is the stage list, and open issues add to it. Where they differ, the newer
+issue wins. The plan's "Later" section (more regions and enemies) is not a licence to start on
+them.
 
 The notes in [design/](design/) are research and proposals. Much of what they describe (levels, XP,
 professions, an economy) is not built and is not scheduled unless `plan.md` or an issue says so.
