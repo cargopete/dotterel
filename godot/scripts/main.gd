@@ -67,6 +67,7 @@ var inventory_panel: InventoryPanel
 var cook_menu: CookMenu
 var dialogue_panel: DialoguePanel
 var journal_panel: JournalPanel
+var map_panel: MapPanel
 var pause_menu: PauseMenu
 var router: InputRouter
 var villagers: Array[Villager] = []
@@ -186,6 +187,7 @@ func _ready() -> void:
 		hud.join_hint = couch.join_hint
 	add_child(hud)
 	add_child(couch)
+	setup_hud_map(hud, player)
 
 	rest_menu = make_rest(player, hud)
 	add_child(rest_menu)
@@ -205,6 +207,9 @@ func _ready() -> void:
 
 	journal_panel = make_journal(player, hud)
 	add_child(journal_panel)
+
+	map_panel = make_map(player, hud)
+	add_child(map_panel)
 
 	# Ahead of the panels in hearing a press, and behind the router.
 	pause_menu = PauseMenu.new()
@@ -253,6 +258,151 @@ func make_journal(who: Player, own: Hud) -> JournalPanel:
 	who.hurt.connect(func(_result): panel.close())
 	own.menus.append(panel)
 	return panel
+
+
+func make_map(who: Player, own: Hud) -> MapPanel:
+	var panel := MapPanel.new()
+	panel.sim = sim
+	panel.input = who.input
+	panel.screen = split_screen
+	panel.can_open = func(): return who.controls_enabled and sim.is_alive(who.actor_id)
+	panel.players = func(): return players
+	panel.model_provider = _map_model
+	panel.marker_provider = func(): return quest_markers(who)
+	panel.opened.connect(_take_controls.bind(who))
+	panel.opened.connect(func(): own.hush(true))
+	panel.closed.connect(_on_menu_closed.bind(who))
+	panel.closed.connect(func(): own.hush(false))
+	who.hurt.connect(func(_result): panel.close())
+	own.menus.append(panel)
+	return panel
+
+
+## Hands a HUD its minimap model and tracked quest markers.
+func setup_hud_map(own: Hud, who: Player) -> void:
+	own.map_model = _map_model()
+	own.markers = func(): return quest_markers(who)
+
+
+## The live places the maps draw: house footprints from the village scene, the bridge from its
+## mesh bounds, the camp and chest, the inn bed and the square. Stage 4 (#36) landmarks can be
+## appended to extra_landmarks.
+func _map_model() -> Dictionary:
+	var buildings := []
+	var houses := get_node_or_null("Village/Buildings")
+	if houses:
+		for node: Node3D in houses.get_children():
+			var stem := node.scene_file_path.get_file().get_basename()
+			var half: Vector2 = VillageLayout.HALF.get(stem, Vector2(3.6, 4.6))
+			buildings.append({
+				"x": node.global_position.x,
+				"z": node.global_position.z,
+				"yaw": rad_to_deg(node.rotation.y),
+				"hx": half.x,
+				"hz": half.y,
+			})
+	if buildings.is_empty():
+		for h: Array in VillageLayout.HOUSES:
+			var half: Vector2 = VillageLayout.HALF[h[0]]
+			buildings.append({"x": h[1], "z": h[2], "yaw": h[3], "hx": half.x, "hz": half.y})
+	var out := {
+		"buildings": buildings,
+		"bridge": _bridge_rect(),
+		"camp": Vector2(camp.global_position.x, camp.global_position.z) if camp else Vector2(20.0, -25.0),
+		"square": Vector2.ZERO,
+	}
+	if camp and camp.chest:
+		out["chest"] = Vector2(camp.chest.global_position.x, camp.chest.global_position.z)
+	var bed := sim.inn_bed()
+	out["inn"] = Vector2(bed.x, bed.z)
+	return out
+
+
+## The stone bridge's footprint in world (x, z), read from the meshes in the village scene.
+func _bridge_rect() -> Rect2:
+	var bridge := get_node_or_null("Village/StoneBridge") as Node3D
+	if bridge == null:
+		return Rect2(-2.6, 16.7, 5.2, 14.6)
+	var seen := false
+	var lo := Vector2(1.0e9, 1.0e9)
+	var hi := Vector2(-1.0e9, -1.0e9)
+	for node: Node in bridge.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var box: AABB = mi.global_transform * mi.mesh.get_aabb()
+		for corner in 8:
+			var p: Vector3 = box.get_endpoint(corner)
+			lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
+			hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
+			seen = true
+	if not seen:
+		return Rect2(-2.6, 16.7, 5.2, 14.6)
+	return Rect2(lo, hi - lo)
+
+
+## Where the tracked quest's current objectives point on the map. Objectives with no place in the
+## world (flags) are left off.
+func quest_markers(who: Player) -> Array:
+	var out := []
+	var tracked := sim.tracked_quest()
+	if tracked == "":
+		return out
+	for o: Dictionary in sim.active_objectives():
+		if o["quest"] != tracked or o["fails"] or o["have"] >= o["need"]:
+			continue
+		var at: Variant = _objective_at(o["type"], o["target"], who)
+		if at == null:
+			continue
+		out.append({"at": Vector2(at.x, at.z), "label": o["text"], "kind": o["type"]})
+	return out
+
+
+func _objective_at(kind: String, target: String, who: Player) -> Variant:
+	match kind:
+		"talk":
+			for v: Villager in villagers:
+				if is_instance_valid(v) and v.dialogue.id == target:
+					return v.global_position
+			for entry: Array in VILLAGERS:
+				if entry[0] == target:
+					return Vector3(entry[3].x, 0.0, entry[3].z)
+		"reach":
+			match target:
+				"far_bank":
+					return Vector3(0.0, 0.0, Terrain.river_z(0.0) + FAR_BANK_MARGIN + 4.0)
+				"bandit_camp":
+					if camp:
+						return camp.global_position
+				"bandit_chest":
+					if camp and camp.chest:
+						return camp.chest.global_position
+		"kill":
+			var best: Variant = null
+			var best_d := 1.0e9
+			for b in bandits:
+				if not is_instance_valid(b) or b.state == Bandit.State.DEAD:
+					continue
+				var d: float = b.global_position.distance_to(who.global_position)
+				if d < best_d:
+					best = b.global_position
+					best_d = d
+			if best != null:
+				return best
+			if camp:
+				return camp.global_position
+		"collect":
+			var best_node: Variant = null
+			var best_d := 1.0e9
+			for node: Node3D in pickups:
+				if not is_instance_valid(node) or not node.visible or String(node.get_meta("item", "")) != target:
+					continue
+				var d: float = node.global_position.distance_to(who.global_position)
+				if d < best_d:
+					best_node = node.global_position
+					best_d = d
+			return best_node
+	return null
 
 
 func make_cook(who: Player, own: Hud) -> CookMenu:
@@ -362,6 +512,7 @@ func _close_panels() -> void:
 	inventory_panel.close()
 	close_talk(player)
 	journal_panel.close()
+	map_panel.close()
 	cook_menu.close()
 	rest_menu.close()
 	rest_ask.close()
@@ -1084,6 +1235,7 @@ func _on_player_hurt(result: String) -> void:
 	if result == "dodged" or result == "block" or result.begins_with("parry"):
 		return
 	inventory_panel.close()
+	map_panel.close()
 	cook_menu.close()
 	rest_menu.close()
 	rest_ask.close()
