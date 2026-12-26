@@ -49,14 +49,14 @@ func _ready() -> void:
 	_map = GameMap.new()
 	_map.local = false
 	_map.show_labels = true
-	_map.custom_minimum_size = Vector2(484, 440)
+	_map.custom_minimum_size = Vector2(440, 400)
 	box.add_child(_map)
 
 	_legend = Label.new()
 	_legend.add_theme_font_size_override("font_size", 14)
 	_legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_legend.custom_minimum_size.x = 484
+	_legend.custom_minimum_size.x = 440
 	box.add_child(_legend)
 
 	var close_button := Button.new()

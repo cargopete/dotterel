@@ -420,4 +420,31 @@ func _check_split_pins_and_open() -> void:
 		await _frames(4)
 	root.size = SIZES[0]
 	await _frames(4)
+	# Stacked split: both minimaps and both full maps stay inside their own half.
+	_main.split_screen.stacked = true
+	await _frames(8)
+	var stack: SplitScreen = _main.split_screen
+	for slot in 2:
+		var half_s: Rect2 = stack.view(slot).get_global_rect()
+		var hud_s: Hud = [_hud0, _hud1][slot]
+		_check(half_s.grow(1.0).encloses(hud_s.map.get_global_rect()),
+				"stacked 1080p: P%d's minimap is inside P%d's half" % [slot + 1, slot + 1])
+	await _tap_key(KEY_N)
+	await _frames(5)
+	var stacked_map1: Rect2 = map1.rect()
+	_check(map1.visible and stack.view(0).get_global_rect().grow(1.0).encloses(stacked_map1),
+			"stacked 1080p: P1's full map is inside P1's half: %s" % stacked_map1)
+	_check(not stacked_map1.intersects(stack.view(1).get_global_rect()),
+			"stacked 1080p: P1's full map does not cross into P2's half")
+	await _tap_key(KEY_N)
+	await _frames(3)
+	await _tap(1, JOY_BUTTON_BACK)
+	await _frames(5)
+	var stacked_map2: Rect2 = map2.rect()
+	_check(map2.visible and stack.view(1).get_global_rect().grow(1.0).encloses(stacked_map2),
+			"stacked 1080p: P2's full map is inside P2's half: %s" % stacked_map2)
+	await _tap(1, JOY_BUTTON_B)
+	await _frames(3)
+	_main.split_screen.stacked = false
+	await _frames(6)
 	_finished += 1
