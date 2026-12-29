@@ -253,9 +253,24 @@ func _show_help() -> void:
 	_help.modulate.a = 0.0 if _hushed or covered else 1.0
 
 
-## Where the vitals and the clock block sit, in this HUD's layout units.
-func top_blocks() -> Array[Rect2]:
-	return [_vitals.get_rect(), _sky.get_rect()]
+## What the full map must leave readable, in this HUD's layout units: the vitals, the clock block,
+## the bandit's bars and any words in the middle of the half.
+func keep_clear() -> Array[Rect2]:
+	var out: Array[Rect2] = [_vitals.get_rect(), _sky.get_rect()]
+	if _target_box.visible:
+		out.append(_target_box.get_rect())
+	for l: Label in [_down, _notice]:
+		if l.visible and l.text != "":
+			out.append(_words(l))
+	return out
+
+
+## Where a centred label's words are, not the whole of the label.
+func _words(l: Label) -> Rect2:
+	var width := -1.0 if l.autowrap_mode == TextServer.AUTOWRAP_OFF else l.size.x
+	var words := l.get_theme_font("font").get_multiline_string_size(l.text,
+			HORIZONTAL_ALIGNMENT_CENTER, width, l.get_theme_font_size("font_size"))
+	return Rect2(l.position + (l.size - words) * 0.5, words)
 
 
 func flash(text: String) -> void:

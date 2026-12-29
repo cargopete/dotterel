@@ -18,8 +18,15 @@ var players: Callable
 var model_provider: Callable
 ## Returns the tracked quest markers for this player.
 var marker_provider: Callable
-## Returns the rects of this player's top HUD blocks, in the same layout units as the panel.
+## Returns the rects of the HUD the map must not cover, in the same layout units as the panel.
 var clear_of: Callable
+
+## The map's height with room to spare, and the least it shrinks to.
+const CANVAS_HEIGHT := 400.0
+const CANVAS_LEAST := 120.0
+## Kept between the panel and the HUD, and between the panel and the edges.
+const GAP := 12.0
+const EDGE := 8.0
 
 var _map: GameMap
 var _legend: Label
@@ -51,7 +58,7 @@ func _ready() -> void:
 	_map = GameMap.new()
 	_map.local = false
 	_map.show_labels = true
-	_map.custom_minimum_size = Vector2(440, 400)
+	_map.custom_minimum_size = Vector2(440, CANVAS_HEIGHT)
 	box.add_child(_map)
 
 	_legend = Label.new()
@@ -112,16 +119,50 @@ func close() -> void:
 	closed.emit()
 
 
-## Centred, unless that would cover the vitals or the clock (a side by side half is narrow):
-## then it sits below them.
+## Centred at full size where that covers nothing. Otherwise the clear place with the most height,
+## nearest the middle, with the map shrunk to fit: a half above or below has no room underneath.
 func _clear_blocks() -> void:
 	var area: Vector2 = (_panel.get_parent() as Control).size
-	var at := (area - _panel.size) * 0.5
+	var least := _panel.get_combined_minimum_size()
+	var chrome := least.y - _map.custom_minimum_size.y
+	var blocks: Array[Rect2] = []
 	if clear_of.is_valid():
 		for block: Rect2 in clear_of.call():
-			if block.intersects(Rect2(at, _panel.size)):
-				at.y = minf(block.end.y + 12.0, area.y - _panel.size.y - 8.0)
-	_panel.position = at
+			blocks.append(block.grow(GAP))
+	var middle := (area.x - least.x) * 0.5
+	var columns: Array[float] = [middle, EDGE, area.x - least.x - EDGE]
+	for block in blocks:
+		columns.append_array([block.position.x - least.x, block.end.x])
+	var best := Rect2(middle, (area.y - chrome - CANVAS_LEAST) * 0.5, least.x, chrome + CANVAS_LEAST)
+	var best_away := INF
+	for x in columns:
+		if x < EDGE or x > area.x - least.x - EDGE:
+			continue
+		for gap in _gaps(blocks, x, least.x, area.y):
+			var height := minf(gap.y - gap.x, chrome + CANVAS_HEIGHT)
+			var y := clampf((area.y - height) * 0.5, gap.x, gap.y - height)
+			var away := Vector2(x - middle, y + (height - area.y) * 0.5).length()
+			if height > best.size.y or (height == best.size.y and away < best_away):
+				best = Rect2(x, y, least.x, height)
+				best_away = away
+	_map.custom_minimum_size.y = best.size.y - chrome
+	_panel.size = best.size
+	_panel.position = best.position
+
+
+## The stretches (top, bottom) of a column `width` wide at `x` that no block reaches into.
+func _gaps(blocks: Array[Rect2], x: float, width: float, height: float) -> Array[Vector2]:
+	var across := blocks.filter(func(b: Rect2): return b.position.x < x + width and b.end.x > x)
+	across.sort_custom(func(a: Rect2, b: Rect2): return a.position.y < b.position.y)
+	var out: Array[Vector2] = []
+	var top := EDGE
+	for block: Rect2 in across:
+		if block.position.y > top:
+			out.append(Vector2(top, block.position.y))
+		top = maxf(top, block.end.y)
+	if height - EDGE > top:
+		out.append(Vector2(top, height - EDGE))
+	return out
 
 
 ## The map canvas, for tests and stills.

@@ -237,6 +237,9 @@ func make_inventory(who: Player, own: Hud) -> InventoryPanel:
 	own.menus.append(panel)
 	panel.opened.connect(_take_controls.bind(who))
 	panel.closed.connect(_on_menu_closed.bind(who))
+	# On a half side by side the backpack reaches the minimap's corner.
+	panel.opened.connect(func(): own.map.visible = false)
+	panel.closed.connect(func(): own.map.visible = true)
 	panel.used.connect(_flash_eaten.bind(who))
 	panel.thrown.connect(func(item): own.flash("You drop the %s." % item))
 	panel.pack_drop_requested.connect(_on_panel_pack_drop.bind(who, panel))
@@ -271,7 +274,7 @@ func make_map(who: Player, own: Hud) -> MapPanel:
 	panel.players = func(): return players
 	panel.model_provider = _map_model
 	panel.marker_provider = func(): return quest_markers(who)
-	panel.clear_of = own.top_blocks
+	panel.clear_of = own.keep_clear
 	panel.opened.connect(_take_controls.bind(who))
 	panel.opened.connect(func(): own.hush(true))
 	panel.opened.connect(func(): own.map.visible = false)
@@ -371,7 +374,7 @@ func _objective_at(kind: String, target: String, who: Player) -> Variant:
 					return v.global_position
 			for entry: Array in VILLAGERS:
 				if entry[0] == target:
-					return Vector3(entry[3].x, 0.0, entry[3].z)
+					return Vector3(entry[3].x, 0.0, entry[3].y)
 		"reach":
 			match target:
 				"far_bank":

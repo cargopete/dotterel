@@ -4,7 +4,7 @@ extends SceneTree
 ## overlap with the rest of the HUD solo and split at 1280x720, 1440x900 and 4K.
 ##   godot --headless --fixed-fps 60 -s res://tests/map.gd
 
-const SECTIONS := 6
+const SECTIONS := 9
 const SIZES: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1440, 900), Vector2i(3840, 2160)]
 const SAVE := "user://map_test.ron"
 
@@ -112,6 +112,9 @@ func _run() -> void:
 	await _check_solo_overlap()
 	await _join_second()
 	await _check_split_pins_and_open()
+	await _check_fight_and_down()
+	await _check_inventory_and_minimap()
+	await _check_load_and_leave()
 
 	_check(_finished == SECTIONS, "all %d sections ran: %d" % [SECTIONS, _finished])
 	print("%d failure(s)" % _failures)
@@ -145,7 +148,14 @@ func _no_overlap(map_rect: Rect2, others: Dictionary, where: String) -> void:
 				"%s: minimap clear of the %s (%s vs %s)" % [where, label, map_rect, rect])
 
 
-## The open full map stays on its own screen or half and covers none of that HUD's words.
+## Where a centred label's words are on the screen.
+func _words(label: Label) -> Rect2:
+	var words := label.get_combined_minimum_size()
+	return label.get_global_transform() * Rect2((label.size - words) * 0.5, words)
+
+
+## The open full map stays on its own screen or half, hushes the words at the foot and covers
+## nothing that stays up.
 func _check_full_map_fits(panel: MapPanel, hud: Hud, half: int, where: String) -> void:
 	var was := root.size
 	var stand_in := hud.prompt
@@ -157,16 +167,13 @@ func _check_full_map_fits(panel: MapPanel, hud: Hud, half: int, where: String) -
 		var area: Rect2 = split.view(half).get_global_rect() if split.view(1).visible \
 				else Rect2(Vector2.ZERO, root.get_visible_rect().size)
 		var rect := panel.rect()
-		_check(panel.visible and area.encloses(rect),
-				"%s %dp: the full map fits (%s in %s)" % [where, size.y, rect, area])
-		var words := _hud_rects(hud, false)
-		for label: String in words:
-			var other: Control = {"vitals": hud._vitals, "sky": hud._sky, "key help": hud._help,
-					"message": hud._message, "prompt": hud._prompt, "target": hud._target_box}[label]
-			if not other.is_visible_in_tree() or other.modulate.a == 0.0 or (other is Label and (other as Label).text.is_empty()):
-				continue
-			_check(not rect.intersects(words[label]),
-					"%s %dp: the full map covers no %s (%s vs %s)" % [where, size.y, label, rect, words[label]])
+		var at := "%s %s" % [where, size]
+		_check(panel.visible and area.grow(1.0).encloses(rect),
+				"%s: the full map fits (%s in %s)" % [at, rect, area])
+		_check(hud._help.modulate.a == 0.0 and hud._message.modulate.a == 0.0 and hud._prompt.text == "",
+				"%s: the key help, message and E line are hushed under the map" % at)
+		_check(not rect.intersects(hud._vitals.get_global_rect()), "%s: the full map covers no vitals" % at)
+		_check(not rect.intersects(hud._sky.get_global_rect()), "%s: the full map covers no sky" % at)
 	hud.prompt = stand_in
 	root.size = was
 	await _frames(6)
@@ -485,4 +492,122 @@ func _check_split_pins_and_open() -> void:
 	await _frames(3)
 	_main.split_screen.stacked = false
 	await _frames(6)
+	_finished += 1
+
+
+## The bandit's bars and the downed partner's timer stay readable beside the open map, side by side
+## and in the short halves above and below.
+func _check_fight_and_down() -> void:
+	if _p2 == null:
+		return
+	var roamer: Bandit = _main.bandits[0]
+	var home := roamer.global_position
+	var idle := roamer.state
+	_p1.global_position = Vector3(0, 0.05, 6)
+	_p2.global_position = Vector3(1.4, 0.05, 6)
+	roamer.global_position = Vector3(0, 0.05, -2)
+	roamer.state = Bandit.State.CHASE
+	await _frames(10)
+	for slot in 2:
+		var who: Player = [_p1, _p2][slot]
+		var other: Player = [_p2, _p1][slot]
+		var hud: Hud = [_hud0, _hud1][slot]
+		var panel: MapPanel = _main.map_panel if slot == 0 else _main.coop.map_panel
+		_sim.apply_hit(other.actor_id, 10000.0, 0.0)
+		await _frames(10)
+		_check(_sim.is_downed(other.actor_id), "P%d is down beside P%d" % [2 - slot, slot + 1])
+		for stacked: bool in [false, true]:
+			for size: Vector2i in [SIZES[0], SIZES[1]]:
+				root.size = size
+				_main.split_screen.stacked = stacked
+				await _frames(8)
+				await _tap(slot, JOY_BUTTON_BACK)
+				await _frames(5)
+				var at := "%s %s P%d" % ["stacked" if stacked else "side by side", size, slot + 1]
+				var rect := panel.rect()
+				var half: Rect2 = _main.split_screen.view(slot).get_global_rect()
+				_check(panel.visible and who.controls_enabled == false, "%s: the map is open" % at)
+				_check(half.grow(1.0).encloses(rect), "%s: the map stays in its half (%s)" % [at, rect])
+				_check(hud._target_box.is_visible_in_tree() and hud._target_box.modulate.a > 0.0,
+						"%s: the bandit's bars are up" % at)
+				_check(not rect.intersects(hud._target_box.get_global_rect()),
+						"%s: the map covers no target bars (%s vs %s)" % [at, rect, hud._target_box.get_global_rect()])
+				_check(hud._down.is_visible_in_tree() and hud.down_text().contains(" down "),
+						"%s: the partner's timer is up: %s" % [at, hud.down_text().get_slice("\n", 0)])
+				_check(not rect.intersects(_words(hud._down)),
+						"%s: the map covers no downed timer (%s vs %s)" % [at, rect, _words(hud._down)])
+				_check(not rect.intersects(hud._vitals.get_global_rect()) and not rect.intersects(hud._sky.get_global_rect()),
+						"%s: the map covers no vitals or clock" % at)
+				var drawn := panel.canvas().size
+				_check(drawn.y >= 180.0 and panel.canvas().map_rect().size.y >= 170.0,
+						"%s: the map is still big enough to read (%s)" % [at, drawn])
+				await _tap(slot, JOY_BUTTON_B)
+				await _frames(3)
+		_main.split_screen.stacked = false
+		root.size = SIZES[0]
+		_sim.revive(other.actor_id)
+		await _frames(10)
+	roamer.state = idle
+	roamer.global_position = home
+	await _frames(5)
+	_finished += 1
+
+
+## Side by side at 16:9 the backpack reaches the minimap's corner, so the minimap makes way.
+func _check_inventory_and_minimap() -> void:
+	if _p2 == null:
+		return
+	root.size = SIZES[0]
+	await _frames(8)
+	for slot in 2:
+		var hud: Hud = [_hud0, _hud1][slot]
+		var panel: InventoryPanel = _main.inventory_panel if slot == 0 else _main.coop.inventory_panel
+		var corner := hud.map.get_global_rect()
+		panel.open()
+		await _frames(5)
+		var back: Control = panel.find_children("*", "PanelContainer", true, false)[0]
+		_check(back.get_global_rect().intersects(corner),
+				"P%d's backpack reaches the minimap's place (%s vs %s)" % [slot + 1, back.get_global_rect(), corner])
+		_check(not hud.map.visible, "P%d's minimap is out of the way of the backpack" % (slot + 1))
+		panel.close()
+		await _frames(3)
+		_check(hud.map.visible, "P%d's minimap is back once the backpack shuts" % (slot + 1))
+	_finished += 1
+
+
+## P2 loads, or leaves, from the pause menu while P1 reads the map.
+func _check_load_and_leave() -> void:
+	if _p2 == null:
+		return
+	var map1: MapPanel = _main.map_panel
+	_check(_main.save_game(), "a game to load is saved")
+	for what: String in ["Load", "Leave co-op"]:
+		map1.close()
+		await _frames(3)
+		await _tap(0, JOY_BUTTON_BACK)
+		await _frames(3)
+		await _tap(1, JOY_BUTTON_START)
+		await _frames(3)
+		_check(map1.visible and not _p1.controls_enabled and paused,
+				"%s: P2 pauses while P1 reads the map" % what)
+		if what == "Load":
+			# Twice: it asks first.
+			_main.pause_menu._load()
+			_main.pause_menu._load()
+		else:
+			_main.pause_menu._leave()
+		await _frames(8)
+		_check(not paused, "%s: the world runs again" % what)
+		_check(not map1.visible, "%s: P1's map is shut" % what)
+		_check(_p1.controls_enabled, "%s: P1 has the controls" % what)
+		_check(_hud0.map.visible, "%s: P1's minimap is back" % what)
+	_check(_main.coop.second == null, "P2 has left")
+	# The talk marker still finds the reeve without their body to read.
+	var reeve: Array = _main.VILLAGERS[0]
+	var kept: Array = _main.villagers.duplicate()
+	_main.villagers.clear()
+	var found: Variant = _main._objective_at("talk", reeve[0], _p1)
+	_main.villagers.assign(kept)
+	_check(found == Vector3(reeve[3].x, 0.0, reeve[3].y),
+			"without the villager the talk marker is at their spot (%s)" % found)
 	_finished += 1
