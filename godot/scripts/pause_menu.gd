@@ -203,7 +203,7 @@ func _load() -> void:
 	if not _confirmed("load"):
 		return
 	# Nobody's panel outlives the game it was opened in.
-	for panel: CanvasLayer in [main.inventory_panel, main.journal_panel, main.cook_menu, main.rest_menu, main.dialogue_panel]:
+	for panel: CanvasLayer in [main.inventory_panel, main.journal_panel, main.cook_menu, main.rest_menu, main.dialogue_panel, main.map_panel]:
 		panel.close()
 	close()
 	if main.load_game():
@@ -225,6 +225,8 @@ func _leave() -> void:
 	# P1 may still be without their pad, and then there is nobody to play on: wait for it again.
 	var stranded := 0 in _lost
 	close()
+	# Opened on a half, so it does not carry over to the whole screen.
+	main.map_panel.close()
 	main.coop.leave()
 	if stranded:
 		open(true)

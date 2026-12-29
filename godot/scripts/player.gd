@@ -178,6 +178,13 @@ func camera() -> Camera3D:
 	return _camera
 
 
+## Which way the character faces, on the ground plane, in world space.
+func facing() -> Vector3:
+	if not is_instance_valid(_visual):
+		return Vector3.FORWARD
+	return Vector3.FORWARD.rotated(Vector3.UP, _visual.rotation.y)
+
+
 ## Moves the camera into `viewport`, still riding the spring arm.
 func mount_camera(viewport: Viewport) -> void:
 	if not _mount:

@@ -19,6 +19,8 @@ const BUTTONS := {
 	"interact": [JOY_BUTTON_Y],
 	"inventory": [JOY_BUTTON_TOUCHPAD, JOY_BUTTON_DPAD_UP],
 	"journal": [JOY_BUTTON_DPAD_DOWN],
+	## Create/Select on a DualSense, free because the touchpad opens the backpack.
+	"map": [JOY_BUTTON_BACK],
 	"eat": [JOY_BUTTON_DPAD_LEFT],
 	"drink": [JOY_BUTTON_DPAD_RIGHT],
 	## Options on its own; there is no keyboard action of this name.

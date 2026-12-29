@@ -20,42 +20,46 @@ var node := ""
 ## The words of the replies on show, without their button marks.
 var offered := PackedStringArray()
 
+var _panel: PanelContainer
+var _box: VBoxContainer
 var _name: Label
 var _line: Label
 var _replies: VBoxContainer
+var _was_half := false
+var _fitted := false
 
 
 func _ready() -> void:
 	layer = 10
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	panel.offset_bottom = -40
+	_panel = PanelContainer.new()
+	_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_panel.offset_bottom = -40
 	var back := StyleBoxFlat.new()
 	back.bg_color = Color(0.08, 0.07, 0.06, 0.9)
 	back.set_content_margin_all(18)
 	back.set_corner_radius_all(8)
-	panel.add_theme_stylebox_override("panel", back)
-	HalfRoot.on(self, screen, input.slot).add_child(panel)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	box.custom_minimum_size.x = 720
-	panel.add_child(box)
+	_panel.add_theme_stylebox_override("panel", back)
+	HalfRoot.on(self, screen, input.slot).add_child(_panel)
+	_box = VBoxContainer.new()
+	_box.add_theme_constant_override("separation", 10)
+	_box.custom_minimum_size.x = 720
+	_panel.add_child(_box)
 	_name = Label.new()
 	_name.add_theme_font_size_override("font_size", 18)
 	_name.add_theme_color_override("font_color", Color(0.95, 0.75, 0.4))
-	box.add_child(_name)
+	_box.add_child(_name)
 	_line = Label.new()
 	_line.add_theme_font_size_override("font_size", 22)
 	_line.autowrap_mode = TextServer.AUTOWRAP_WORD
-	box.add_child(_line)
+	_box.add_child(_line)
 	_replies = VBoxContainer.new()
-	box.add_child(_replies)
+	_box.add_child(_replies)
 	var scroll := ScrollContainer.new()
 	add_child(scroll)
 	scroll.hide()
-	focus = PadFocus.new(box, scroll)
+	focus = PadFocus.new(_box, scroll)
 	focus.input = input
 	hide()
 
@@ -112,6 +116,23 @@ func _say(next: String) -> void:
 	focus.reset()
 
 
+## On a half the talk panel stops short of the bottom-right minimap, so the two never overlap.
+func _fit() -> void:
+	var half := screen != null and screen.view(1).visible
+	if _fitted and half == _was_half:
+		return
+	_fitted = true
+	_was_half = half
+	if half:
+		_box.custom_minimum_size.x = 440
+		_panel.offset_left = -130
+		_panel.offset_right = -130
+	else:
+		_box.custom_minimum_size.x = 720
+		_panel.offset_left = 0
+		_panel.offset_right = 0
+
+
 ## On a half a long reply wraps instead of widening the panel past it.
 func _wrap() -> void:
 	var half := screen != null and screen.view(1).visible
@@ -128,6 +149,7 @@ func _choose(choice: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
+	_fit()
 	if visible:
 		_wrap()
 		focus.tick(delta)

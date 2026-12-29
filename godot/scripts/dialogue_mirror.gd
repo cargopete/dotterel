@@ -29,6 +29,9 @@ func _ready() -> void:
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_panel.offset_bottom = -40
+	# A half has the bottom-right minimap; the mirror sits to its left.
+	_panel.offset_left = -130
+	_panel.offset_right = -130
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var back := StyleBoxFlat.new()
 	back.bg_color = Color(0.08, 0.07, 0.06, 0.75)
@@ -38,7 +41,7 @@ func _ready() -> void:
 	HalfRoot.on(self, screen, viewer.input.slot).add_child(_panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
-	box.custom_minimum_size.x = 620
+	box.custom_minimum_size.x = 440
 	_panel.add_child(box)
 	_title = _label(box, 17, Color(0.95, 0.75, 0.4))
 	_name = _label(box, 16, Color(0.75, 0.72, 0.68))
