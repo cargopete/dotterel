@@ -603,14 +603,20 @@ func interact(who: Player = null) -> void:
 		_tell(who, refusal)
 
 
+func _no_room(base: String, who: Player) -> String:
+	if sim.dropped_pack_for(who.actor_id).size() > 0:
+		return "%s Your backpack is on the ground." % base
+	return base
+
+
 ## Each of these takes what it can and returns "", or returns why it cannot.
 func _loot_bag(id: int, who: Player) -> String:
 	var at := sim.bag_position(id)
 	var taken := sim.loot_for(who.actor_id, id)
 	if taken.is_empty():
-		return "No room for any of it."
+		return _no_room("No room for any of it.", who)
 	sound.cue("loot", at)
-	var rest := " No room for the rest." if sim.bag_ids().has(id) else ""
+	var rest := (" " + _no_room("No room for the rest.", who)) if sim.bag_ids().has(id) else ""
 	_tell(who, "Looted: %s.%s" % [", ".join(taken), rest])
 	return ""
 
@@ -619,7 +625,7 @@ func _pick_up(i: int, who: Player) -> String:
 	var node := pickups[i]
 	var item: String = node.get_meta("item")
 	if not sim.pick_up_for(who.actor_id, i, item):
-		return "No room for it."
+		return _no_room("No room for it.", who)
 	node.hide()
 	sound.cue("pickup", node.global_position)
 	_tell(who, "You pick up %s." % item)
@@ -809,7 +815,7 @@ func _on_roll_up(who: Player) -> void:
 		_tell(who, "You roll up your bedroll.")
 		_sync_world()
 	else:
-		_tell(who, "No room for your bedroll.")
+		_tell(who, _no_room("No room for your bedroll.", who))
 
 
 ## Runs `action`, which leaves something where the player is, with the sim taking him to be on the

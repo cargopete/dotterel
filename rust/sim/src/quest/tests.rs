@@ -900,3 +900,79 @@ fn a_reward_the_one_who_earned_it_cannot_hold_goes_to_the_partner() {
     );
     assert!(sim.journal.owed.is_empty());
 }
+
+#[test]
+fn cold_hearth_wood_fits_with_the_pack_and_needs_it_when_dropped() {
+    // Solo, pack worn: starts with 4 firewood in the worn pack; 2 pickups finish the wood stage,
+    // and all 15 world firewood pickups fit (3 in pouch, 12 overflowing into the pack).
+    let mut sim = Sim::default();
+    sim.spawn(ActorKind::Player);
+    sim.load_quests(SAMPLE).unwrap();
+    sim.start_quest("cold_hearth").unwrap();
+    assert!(sim.report_event(Event::Talk("reeve")));
+    assert_eq!(stage(&sim), "wood");
+    assert_eq!(sim.carried(ItemId::Firewood), 4);
+    for pickup in [0, 1] {
+        assert!(sim.pick_up(pickup, ItemId::Firewood));
+    }
+    sim.tick(0.1);
+    assert_eq!(sim.carried(ItemId::Firewood), 6);
+    assert_eq!(stage(&sim), "road");
+    // Remaining 12 scattered logs plus the bridge firewood (pickup id 16).
+    for pickup in (2..14).chain(std::iter::once(16)) {
+        assert!(
+            sim.pick_up(pickup, ItemId::Firewood),
+            "pickup {pickup} fits"
+        );
+    }
+    assert_eq!(sim.inventory.pouch.count(ItemId::Firewood), 3);
+    assert_eq!(sim.carried(ItemId::Firewood), 19);
+
+    // Solo, pack dropped: starting pouch (2 kg used of 5 kg) holds only 3 firewood; an empty pouch
+    // after defeat holds at most 5 firewood, so picking up the 6th fails until the pack is worn.
+    let mut dropped = Sim::default();
+    dropped.spawn(ActorKind::Player);
+    dropped.load_quests(SAMPLE).unwrap();
+    dropped.start_quest("cold_hearth").unwrap();
+    assert!(dropped.report_event(Event::Talk("reeve")));
+    assert!(dropped.drop_pack());
+    assert_eq!(dropped.carried(ItemId::Firewood), 0);
+    for pickup in 0..3 {
+        assert!(dropped.pick_up(pickup, ItemId::Firewood));
+    }
+    assert!(!dropped.pick_up(3, ItemId::Firewood), "pouch full at 5 kg");
+    dropped.defeat();
+    assert_eq!(dropped.inventory.pouch.weight(), 0.0);
+    for pickup in 3..8 {
+        assert!(dropped.pick_up(pickup, ItemId::Firewood));
+    }
+    assert!(
+        !dropped.pick_up(8, ItemId::Firewood),
+        "empty 5 kg pouch caps at 5 firewood"
+    );
+    dropped.tick(0.1);
+    assert_eq!(stage(&dropped), "wood");
+    assert!(dropped.pick_up_pack());
+    dropped.tick(0.1);
+    assert_eq!(dropped.carried(ItemId::Firewood), 9);
+    assert_eq!(stage(&dropped), "road");
+}
+
+#[test]
+fn cold_hearth_wood_completes_in_coop_even_with_one_pack_dropped() {
+    let mut sim = Sim::default();
+    let one = sim.spawn(ActorKind::Player);
+    let two = sim.add_player("Elia");
+    sim.load_quests(SAMPLE).unwrap();
+    assert!(sim.drop_pack_for(one));
+    sim.start_quest_by(one, "cold_hearth").unwrap();
+    assert!(sim.report_event_by(one, Event::Talk("reeve")));
+    assert_eq!(stage(&sim), "wood");
+    assert_eq!(sim.carried(ItemId::Firewood), 4);
+    assert!(sim.pick_up_for(one, 0, ItemId::Firewood));
+    assert!(sim.pick_up_for(one, 1, ItemId::Firewood));
+    sim.tick(0.1);
+    assert_eq!(sim.carried(ItemId::Firewood), 6);
+    assert_eq!(stage(&sim), "road");
+    let _ = two;
+}
