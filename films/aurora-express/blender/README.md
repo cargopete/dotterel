@@ -55,6 +55,33 @@ bash finish_hybrid.sh variant_b.mp4 sfx_chuff.mp3 sfx_wind.mp3 sfx_whistle.mp3 a
 The finish scales to 1920x1080, applies a blue-black night grade, subtle bloom, vignette and grain,
 mixes the three sound tracks and writes 168 frames at 24 fps.
 
+
+## Longer cut
+
+A 34.125 second, 24 fps cut at 1920x1080 that keeps the approved 7 second opening and adds four shots.
+
+1. Opening wide shot, 0 to 7 s, the approved hybrid clip.
+2. Low tracking shot of the driving wheels and rods, 7 to 15.04 s, two chained segments.
+3. Steam and aurora sky, 15.04 to 23.08 s, two chained segments.
+4. Train approaching and passing the camera, 23.08 to 28.08 s.
+5. Wide departure under the aurora, 28.08 to 34.125 s.
+
+`long_keys.py` renders the new camera angles from `aurora_b2_v13.blend` at 1920x1080 and 64 samples:
+a low tracking camera on the wheels with extra cold rim and fill lights parented to the locomotive,
+a low angle on the boiler top and sky, a static camera ahead of the train, and a wide static departure camera.
+Those frames were converted to photoreal keyframes with the approved opening as the look reference.
+Each continuation segment starts on the previous segment's last frame.
+
+The first pass-by generation let the locomotive pass and then brought a second locomotive back into frame.
+The cut uses only the first 5 seconds of that segment, which ends as the locomotive passes, and drops the failed continuation.
+
+`finish_long.sh` concatenates the segments, applies the same night grade, bloom, vignette and grain as the opening,
+and extends the ElevenLabs steam chuff and wind by looping them, with whistle calls at the start, before the pass-by and before the departure.
+
+```sh
+bash finish_long.sh aurora_express_long.mp4
+```
+
 ## Credits
 
 - "Northern 4-8-4 Locomotive" by vinish.dev (https://vinish.dev/free-3d-models/), licensed under
