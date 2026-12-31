@@ -38,7 +38,7 @@ Written and checked against Bloodshot commit `c524d08d907b` (Blood 0.0.23).
 
 - Valley terrain, forest, viaduct, rails and the train are built in code from `Mesh3D` builders.
 - The sky is an 8192x4096 dome baked at start-up: night gradient, stars, three aurora curtains.
-  It is static, so the aurora does not move during the shot.
+  The dome rotates slowly with `t`, so the aurora drifts during the shot.
 - Lights: two weak directional moon lights, a headlamp `Spot3D` that scatters in `Air3D`,
   a firebox point light, point lights along the carriages, emissive windows.
 - Snow is 1,400 small spheres in a box that follows the camera, blurred by the real lens.
@@ -46,6 +46,17 @@ Written and checked against Bloodshot commit `c524d08d907b` (Blood 0.0.23).
 
 ## Status
 
-Only checked on Linux with the CPU tracer: it compiles, `verify` is CLEAN, and low-sample
-640x360 stills at f96 and f150 look right in framing and light. It has not been rendered on
-Metal, at 1080p, or as a full clip. There is no chimney steam and no sound yet.
+Rendered on a Mac (Apple M5 Pro) with Metal at 1080p, as stills and as the full clip.
+`verify` is CLEAN (168 frames, 0 findings).
+
+- Chimney steam: a trail of mist puffs leaves the stack, is swept back over the cab and
+  carriages, rises slowly, swells and thins out. Each puff is placed from its birth time,
+  so the trail depends only on `t`.
+- The sky dome turns slowly (`rotation: 0.02 * t`), so the aurora and stars drift during
+  the shot.
+- The camera-side moon fill is stronger, so the stone coursing and the engine flank read.
+- Coursed ashlar blocks on the camera-side parapet and spandrel walls.
+- Locomotive detail: sand dome, whistle and safety valves, washout plugs, smoke deflectors,
+  lamp brackets, smokebox door hinges and dart, wheel rims, hubs and spokes.
+
+There is no sound yet.

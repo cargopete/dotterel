@@ -169,6 +169,40 @@ priv fn viaduct() -> bloodshot.Mesh3D {
             m.push_beveled_aabb(v(x - 0.7, DECK_Y - 0.05, s * 3.5), v(x + 0.7, DECK_Y + 1.55, s * 4.2), 0.06, 2)
         }
     }
+    // Coursed ashlar on the camera-side faces: proud blocks with recessed joints.
+    let face_z: f32 = -4.05
+    for course in 0u64..2u64 {
+        let y0 = DECK_Y + 0.02 + 0.47 * course.to_f32()
+        let off = if course % 2u64 == 0u64 { 0.0 } else { 0.55 }
+        for b in 0u64..490u64 {
+            let x0 = -270.0 + off + 1.1 * b.to_f32()
+            if x0 + 1.02 < 270.0 {
+                let d = 0.025 + 0.02 * hash01(b + course * 1000u64, 31)
+                m.push_box(v(x0, y0, face_z - d), v(x0 + 1.02, y0 + 0.41, face_z + 0.01), 1.0)
+            }
+        }
+    }
+    // spandrel wall below the string course, down to the arch crowns
+    for course in 0u64..7u64 {
+        let y1 = 38.6 - 0.05 - 0.52 * course.to_f32()
+        let y0 = y1 - 0.46
+        let off = if course % 2u64 == 0u64 { 0.0 } else { 0.62 }
+        for b in 0u64..436u64 {
+            let x0 = -270.0 + off + 1.24 * b.to_f32()
+            let cxm = x0 + 0.58
+            // skip blocks inside an arch opening (arches span the bay minus piers)
+            let bay_x = cxm + 270.0
+            let in_bay = bay_x - BAY * std.f32.floor(bay_x / BAY)
+            let dx = in_bay - BAY * 0.5
+            let arch_top = if std.f32.abs(dx) < ARCH_R { SPRING_Y + std.f32.sqrt(ARCH_R * ARCH_R - dx * dx) } else { SPRING_Y }
+            let pier = std.f32.abs(dx) > ARCH_R
+            let foot = if pier { 0.0 } else { arch_top }
+            if x0 + 1.16 < 270.0 && y0 > foot + 0.1 {
+                let d = 0.03 + 0.025 * hash01(b + course * 1000u64, 32)
+                m.push_box(v(x0, y0, -HALF_W - d), v(x0 + 1.16, y1, -HALF_W + 0.01), 1.0)
+            }
+        }
+    }
     m
 }
 
@@ -208,6 +242,24 @@ priv fn rod(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, r: f32) {
     m.push_tube(a, b, bloodshot.TubeOptions { r0: r, r1: r, segments: 10, cap: true })
 }
 
+/// Raised rim, hub and spokes on the outer face of a wheel.
+priv fn wheel_face(mut m: bloodshot.Mesh3D, x: f32, y: f32, z: f32, r: f32, spokes: u64) {
+    let dz: f32 = if z < 0.0 { -0.035 } else { 0.035 }
+    // rim as a ring of short boxes
+    let n: u64 = 36
+    for i in 0..n {
+        let a0 = 6.2832 * i.to_f32() / n.to_f32()
+        let a1 = 6.2832 * (i.to_f32() + 1.0) / n.to_f32()
+        let rr = r * 0.9
+        rod(mut m, v(x + rr * std.f32.cos(a0), y + rr * std.f32.sin(a0), z + dz), v(x + rr * std.f32.cos(a1), y + rr * std.f32.sin(a1), z + dz), 0.045)
+    }
+    for i in 0..spokes {
+        let a = 6.2832 * i.to_f32() / spokes.to_f32()
+        rod(mut m, v(x, y, z + dz), v(x + r * 0.9 * std.f32.cos(a), y + r * 0.9 * std.f32.sin(a), z + dz), 0.035)
+    }
+    tube(mut m, v(x, y, z), v(x, y, z + dz * 2.2), r * 0.17)
+}
+
 priv fn car_x(c: u64) -> f32 { -21.4 - CAR_LEN * 0.5 - c.to_f32() * (CAR_LEN + CAR_GAP) }
 
 priv fn engine_black() -> bloodshot.Mesh3D {
@@ -232,6 +284,25 @@ priv fn engine_black() -> bloodshot.Mesh3D {
         tube(mut m, v(-0.35, 1.1, s * 0.9), v(0.25, 1.1, s * 0.9), 0.09)
         tube(mut m, v(0.25, 1.1, s * 0.9), v(0.33, 1.1, s * 0.9), 0.24)
     }
+    // boiler fittings: sand dome, whistle, safety valves, clack valves
+    m.push_tube(v(-6.4, y + 0.9, 0.0), v(-6.4, y + 1.55, 0.0), bloodshot.TubeOptions { r0: 0.46, r1: 0.34, segments: 24, cap: true })
+    rod(mut m, v(-9.6, y + 1.05, 0.0), v(-9.6, y + 1.5, 0.0), 0.07)
+    rod(mut m, v(-9.35, y + 1.0, 0.0), v(-9.35, y + 1.38, 0.0), 0.06)
+    for side in 0u64..2u64 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        // washout plugs along the boiler
+        for k in 0u64..7u64 {
+            let x = -9.6 + 1.05 * k.to_f32()
+            rod(mut m, v(x, y - 0.25, s * 1.17), v(x, y - 0.25, s * 1.25), 0.06)
+        }
+        // smoke deflectors beside the smokebox
+        m.push_beveled_aabb(v(-2.3, y - 0.7, s * 1.3), v(-0.7, y + 1.05, s * 1.38), 0.03, 1)
+        // lamp brackets
+        rod(mut m, v(-0.42, y + 1.42, s * 0.2), v(-0.2, y + 1.42, s * 0.2), 0.03)
+    }
+    // smokebox door hinges and dart
+    m.push_box(v(-0.33, y - 0.9, -0.06), v(-0.27, y + 0.9, 0.06), 1.0)
+    rod(mut m, v(-0.34, y, -0.95), v(-0.34, y, 0.95), 0.035)
     m.push_beveled_aabb(v(-0.5, 0.85, -1.35), v(-0.2, 1.35, 1.35), 0.03, 1)    // buffer beam
     tube(mut m, v(-0.42, y + 1.42, 0.0), v(-0.14, y + 1.42, 0.0), 0.27)        // headlamp body
     // tender
@@ -274,6 +345,17 @@ priv fn engine_red() -> bloodshot.Mesh3D {
         }
     }
     m.push_beveled_aabb(v(-0.52, 0.8, -1.37), v(-0.18, 1.4, 1.37), 0.03, 1)
+    // wheel rims, hubs and spokes on the driving and carrying wheels
+    for side in 0u64..2u64 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        let zo = s * 0.985
+        for k in 0u64..3u64 {
+            let x = -4.6 - 2.2 * k.to_f32()
+            wheel_face(mut m, x, 0.95, zo, 0.95, 16u64)
+        }
+        wheel_face(mut m, -1.4, 0.5, zo, 0.5, 10u64)
+        wheel_face(mut m, -2.65, 0.5, zo, 0.5, 10u64)
+    }
     // cowcatcher wedge
     m.push_quad([v(-0.2, 0.15, -1.3), v(0.9, 0.15, 0.0), v(-0.2, 0.85, 0.0), v(-0.2, 0.85, -1.3)], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
     m.push_quad([v(0.9, 0.15, 0.0), v(-0.2, 0.15, 1.3), v(-0.2, 0.85, 1.3), v(-0.2, 0.85, 0.0)], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
@@ -475,7 +557,7 @@ priv fn expose(r: Valley, mut s: bloodshot.Scene3D, t: f32, dt: f32, open: blood
     s.begin_shutter(open, close, bloodshot.Trace3D {
         spp: 96u32, bounces: 5u32, sample_key: .Some(2027u64)
         exposure: r.settings.exposure, firefly_limit: 12.0
-        hdri: bloodshot.Environment3D { image: r.sky, linear_filter: true, strength: 1.0 }
+        hdri: bloodshot.Environment3D { image: r.sky, linear_filter: true, strength: 1.0, rotation: 0.02 * t }
         fog: bloodshot.Fog {
             density: 0.00055, height_falloff: 0.012, base_y: 0.0, max_opacity: 0.8
             color: v(0.012, 0.03, 0.04), sky_blend: 0.6
@@ -523,7 +605,7 @@ priv fn expose(r: Valley, mut s: bloodshot.Scene3D, t: f32, dt: f32, open: blood
 
     // Moonlight from behind the engine, a cool key from the camera side.
     s.directional(r.card, v(0.35, -0.5, -0.75).unit(), 0.6, v(0.05, 0.066, 0.1))
-    s.directional(r.card, v(-0.5, -0.45, 0.7).unit(), 4.0, v(0.03, 0.04, 0.062))
+    s.directional(r.card, v(-0.5, -0.45, 0.7).unit(), 4.0, v(0.075, 0.10, 0.155))
     // Headlamp beam, firebox and the light spilling from each carriage.
     let nose = v(train_x(t), DECK_Y + 0.16 + 4.37, 0.0)
     s.spot(r.card, bloodshot.Spot3D {
@@ -540,6 +622,34 @@ priv fn expose(r: Valley, mut s: bloodshot.Scene3D, t: f32, dt: f32, open: blood
             s.point_light(r.card, bloodshot.PointLight3D {
                 position: v(train_x(t) + car_x(c), DECK_Y + 3.0, sgn * 1.9), intensity: v(42.0, 25.0, 9.0)
                 softening2: 0.4, radius: 0.5, scatter: 0.3
+            })
+        }
+    }
+
+    // Chimney steam: puffs leave the stack, are swept back over the cab and carriages
+    // by the slipstream, rise slowly, swell and thin out. Each puff keeps its own
+    // seed from its birth slot, so the trail is a pure function of t.
+    let puff_life: f32 = 3.2
+    let puff_gap: f32 = 0.16
+    let puff_count = (puff_life / puff_gap).to_u64() + 1u64
+    let slot = std.f32.floor(t / puff_gap)
+    let phase = t - slot * puff_gap
+    for k in 0..puff_count {
+        let age = puff_gap * k.to_f32() + phase
+        let id = slot.to_u64().wrapping_sub(k)
+        let life = age / puff_life
+        if life < 1.0 {
+            let back = 0.1 + 9.5 * age - 0.9 * age * age
+            let rise = 0.55 * age + 0.18 * std.f32.sin(age * 2.3 + 6.283 * hash01(id, 22))
+            let side = 0.5 * age * (hash01(id, 23) - 0.5)
+            let rad = 0.42 + 0.55 * age
+            let fade = sstep(0.0, 0.08, life) * (1.0 - sstep(0.4, 1.0, life))
+            let dens = 1.3 * fade / (1.0 + 0.8 * age)
+            let c = v(train_x(t) - 1.25 - back, DECK_Y + 0.16 + 5.4 + rise, side)
+            let drift = v(-(9.5 - 1.8 * age) * dt, 0.55 * dt, 0.0)
+            s.mist(r.card, bloodshot.Transform3D.at(c).scaled(rad * 1.25, rad * 0.9, rad), bloodshot.Mist3D {
+                extinction: v(dens, dens, dens), source: v(0.16, 0.17, 0.20)
+                travel: drift, roll: 0.9 * age + 6.283 * hash01(id, 24), folds: 0.9, seed: id % 997u64
             })
         }
     }
